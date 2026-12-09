@@ -75,13 +75,30 @@ pub(crate) fn not_offered(method: &Method) -> Error {
     Error::method_not_allowed(format!("This service has no `{method}` method"))
 }
 
-fn to_json<T: Serialize>(value: T) -> Result<Value> {
+pub(crate) fn to_json<T: Serialize>(value: T) -> Result<Value> {
     serde_json::to_value(value).map_err(Error::internal)
 }
 
-fn parse_id<I: FromStr>(ctx: &HookContext) -> Result<I> {
+pub(crate) fn parse_id<I: FromStr>(ctx: &HookContext) -> Result<I> {
     let raw = ctx.id.as_deref().ok_or_else(|| Error::bad_request("An id is required"))?;
     raw.parse().map_err(|_| Error::bad_request(format!("Invalid id `{raw}`")))
+}
+
+/// Checks a custom method's name and wraps its closure.
+pub(crate) fn custom_method<S, F, Fut, D, R>(name: &str, service: Arc<S>, f: F) -> Arc<dyn Target>
+where
+    S: Send + Sync + 'static,
+    F: Fn(Arc<S>, D, Params) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<R>> + Send + 'static,
+    D: DeserializeOwned + Send + 'static,
+    R: Serialize + Send + 'static,
+{
+    assert!(matches!(Method::from(name), Method::Custom(_)), "`{name}` is a standard method name");
+    assert!(
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+        "invalid method name `{name}`"
+    );
+    Arc::new(MethodTarget { service, f, _types: PhantomData })
 }
 
 pub(crate) struct ServiceTarget<S>(pub Arc<S>);
@@ -106,10 +123,10 @@ impl<S: Service> Target for ServiceTarget<S> {
 
 /// A custom method: a closure that gets the service, the deserialized data and
 /// the params.
-pub(crate) struct MethodTarget<S, F, D, R> {
-    pub service: Arc<S>,
-    pub f: F,
-    pub _types: PhantomData<fn(D) -> R>,
+struct MethodTarget<S, F, D, R> {
+    service: Arc<S>,
+    f: F,
+    _types: PhantomData<fn(D) -> R>,
 }
 
 impl<S, F, Fut, D, R> Target for MethodTarget<S, F, D, R>

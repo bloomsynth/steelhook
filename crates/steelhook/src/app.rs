@@ -1,17 +1,17 @@
 use std::collections::HashMap;
-use std::marker::PhantomData;
 use std::sync::Arc;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::endpoint::EndpointConfig;
 use crate::error::{Error, Result};
 use crate::hooks::{HookContext, Hooks, Target, run_with_hooks};
 use crate::method::Method;
 use crate::params::Params;
 use crate::rest::{DefaultFormat, Format};
-use crate::service::{MethodTarget, Service, ServiceTarget, not_offered};
+use crate::service::{Service, ServiceTarget, custom_method, not_offered};
 
 /// Rewrites every result before after hooks see it, for example to turn
 /// database-specific JSON into plain values.
@@ -173,6 +173,31 @@ impl AppBuilder {
         self
     }
 
+    /// Mounts an endpoint at `path`: a service built from closures instead of
+    /// the [`Service`] trait, offering only the methods it registers, each
+    /// with any result type. See [`EndpointConfig`].
+    ///
+    /// ```ignore
+    /// app.endpoint("tags", TagStore::new(db), |e| {
+    ///     e.find(|store, params| async move { store.all_tags(&params).await })
+    ///         .hooks(Hooks::new().before(authenticate))
+    /// })
+    /// ```
+    pub fn endpoint<S: Send + Sync + 'static>(
+        mut self,
+        path: &str,
+        state: S,
+        configure: impl FnOnce(EndpointConfig<S>) -> EndpointConfig<S>,
+    ) -> Self {
+        let path = normalize_path(path);
+        assert!(!self.services.iter().any(|s| *s.path == *path), "service `{path}` is mounted twice");
+        let mut config = configure(EndpointConfig::new(Arc::new(state)));
+        let methods = std::mem::take(&mut config.methods);
+        let hooks = std::mem::replace(&mut config.hooks, Hooks::new());
+        self.services.push(Mounted { path: Arc::from(path), target: config.into_target(), methods, hooks });
+        self
+    }
+
     /// App-wide hooks, which run for every service.
     pub fn hooks(mut self, hooks: Hooks) -> Self {
         self.hooks = self.hooks.extend(hooks);
@@ -246,13 +271,8 @@ impl<S: Service> ServiceConfig<S> {
         D: DeserializeOwned + Send + 'static,
         R: Serialize + Send + 'static,
     {
-        assert!(matches!(Method::from(name), Method::Custom(_)), "`{name}` is a standard method name");
-        assert!(
-            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
-            "invalid method name `{name}`"
-        );
-        let target = MethodTarget { service: self.service.clone(), f, _types: PhantomData };
-        self.methods.insert(name.to_owned(), Arc::new(target));
+        let target = custom_method(name, self.service.clone(), f);
+        self.methods.insert(name.to_owned(), target);
         self
     }
 

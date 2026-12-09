@@ -1,0 +1,181 @@
+use std::collections::HashMap;
+use std::future::Future;
+use std::marker::PhantomData;
+use std::str::FromStr;
+use std::sync::Arc;
+
+use futures::future::BoxFuture;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::error::Result;
+use crate::hooks::{HookContext, Hooks, Target};
+use crate::method::Method;
+use crate::params::Params;
+use crate::service::{custom_method, not_offered, parse_id, to_json};
+
+/// The methods and hooks of an endpoint: a service that isn't bound to the
+/// [`Service`](crate::Service) trait's shapes. Each standard method is a
+/// closure that is offered only when registered and can return any
+/// serializable value, for example a plain list from `find`. Calls run through
+/// the same hooks, errors and REST format as a service.
+///
+/// The closures get the endpoint's state (`Arc<S>`), which holds whatever it
+/// needs, such as a database handle. An endpoint's `find` doesn't page by
+/// itself: read [`ListQuery`](crate::ListQuery) from the params and bound the
+/// list in the closure.
+pub struct EndpointConfig<S> {
+    state: Arc<S>,
+    standard: HashMap<Method, Arc<dyn Target>>,
+    pub(crate) methods: HashMap<String, Arc<dyn Target>>,
+    pub(crate) hooks: Hooks,
+}
+
+impl<S> std::fmt::Debug for EndpointConfig<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EndpointConfig")
+            .field("standard", &self.standard.keys().collect::<Vec<_>>())
+            .field("methods", &self.methods.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+impl<S: Send + Sync + 'static> EndpointConfig<S> {
+    pub(crate) fn new(state: Arc<S>) -> Self {
+        Self { state, standard: HashMap::new(), methods: HashMap::new(), hooks: Hooks::new() }
+    }
+
+    pub(crate) fn into_target(self) -> Arc<dyn Target> {
+        Arc::new(EndpointTarget(self.standard))
+    }
+
+    /// `find`: `GET /<path>`.
+    pub fn find<F, Fut, R>(self, f: F) -> Self
+    where
+        F: Fn(Arc<S>, Params) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<R>> + Send + 'static,
+        R: Serialize + Send + 'static,
+    {
+        self.standard_method(Method::Find, move |state, ctx| {
+            let fut = f(state, ctx.params.clone());
+            Box::pin(async move { to_json(fut.await?) })
+        })
+    }
+
+    /// `get`: `GET /<path>/<id>`. An id that doesn't parse into `I` is a
+    /// `400 Bad Request`.
+    pub fn get<F, Fut, I, R>(self, f: F) -> Self
+    where
+        F: Fn(Arc<S>, I, Params) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<R>> + Send + 'static,
+        I: FromStr + Send + 'static,
+        R: Serialize + Send + 'static,
+    {
+        self.standard_method(Method::Get, move |state, ctx| {
+            let fut = parse_id(ctx).map(|id| f(state, id, ctx.params.clone()));
+            Box::pin(async move { to_json(fut?.await?) })
+        })
+    }
+
+    /// `create`: `POST /<path>`. The body is deserialized into `D`.
+    pub fn create<F, Fut, D, R>(self, f: F) -> Self
+    where
+        F: Fn(Arc<S>, D, Params) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<R>> + Send + 'static,
+        D: DeserializeOwned + Send + 'static,
+        R: Serialize + Send + 'static,
+    {
+        self.standard_method(Method::Create, move |state, ctx| {
+            let fut = ctx.data_as().map(|data| f(state, data, ctx.params.clone()));
+            Box::pin(async move { to_json(fut?.await?) })
+        })
+    }
+
+    /// `patch`: `PATCH /<path>/<id>`.
+    pub fn patch<F, Fut, I, D, R>(self, f: F) -> Self
+    where
+        F: Fn(Arc<S>, I, D, Params) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<R>> + Send + 'static,
+        I: FromStr + Send + 'static,
+        D: DeserializeOwned + Send + 'static,
+        R: Serialize + Send + 'static,
+    {
+        self.standard_method(Method::Patch, move |state, ctx| {
+            let fut = parse_id(ctx).and_then(|id| Ok(f(state, id, ctx.data_as()?, ctx.params.clone())));
+            Box::pin(async move { to_json(fut?.await?) })
+        })
+    }
+
+    /// `remove`: `DELETE /<path>/<id>`.
+    pub fn remove<F, Fut, I, R>(self, f: F) -> Self
+    where
+        F: Fn(Arc<S>, I, Params) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<R>> + Send + 'static,
+        I: FromStr + Send + 'static,
+        R: Serialize + Send + 'static,
+    {
+        self.standard_method(Method::Remove, move |state, ctx| {
+            let fut = parse_id(ctx).map(|id| f(state, id, ctx.params.clone()));
+            Box::pin(async move { to_json(fut?.await?) })
+        })
+    }
+
+    /// A custom method, as [`ServiceConfig::method`](crate::ServiceConfig::method).
+    pub fn method<F, Fut, D, R>(mut self, name: &str, f: F) -> Self
+    where
+        F: Fn(Arc<S>, D, Params) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<R>> + Send + 'static,
+        D: DeserializeOwned + Send + 'static,
+        R: Serialize + Send + 'static,
+    {
+        let target = custom_method(name, self.state.clone(), f);
+        self.methods.insert(name.to_owned(), target);
+        self
+    }
+
+    pub fn hooks(mut self, hooks: Hooks) -> Self {
+        self.hooks = self.hooks.extend(hooks);
+        self
+    }
+
+    fn standard_method<F>(mut self, method: Method, call: F) -> Self
+    where
+        F: for<'a> Fn(Arc<S>, &'a HookContext) -> BoxFuture<'static, Result<serde_json::Value>> + Send + Sync + 'static,
+    {
+        assert!(!self.standard.contains_key(&method), "`{method}` is registered twice");
+        let target = StandardTarget { state: self.state.clone(), call, _state: PhantomData };
+        self.standard.insert(method, Arc::new(target));
+        self
+    }
+}
+
+struct StandardTarget<S, F> {
+    state: Arc<S>,
+    call: F,
+    _state: PhantomData<fn() -> S>,
+}
+
+impl<S, F> Target for StandardTarget<S, F>
+where
+    S: Send + Sync + 'static,
+    F: for<'a> Fn(Arc<S>, &'a HookContext) -> BoxFuture<'static, Result<serde_json::Value>> + Send + Sync + 'static,
+{
+    fn call<'a>(&'a self, ctx: &'a mut HookContext) -> BoxFuture<'a, Result<()>> {
+        let fut = (self.call)(self.state.clone(), ctx);
+        Box::pin(async move {
+            ctx.result = Some(fut.await?);
+            Ok(())
+        })
+    }
+}
+
+struct EndpointTarget(HashMap<Method, Arc<dyn Target>>);
+
+impl Target for EndpointTarget {
+    fn call<'a>(&'a self, ctx: &'a mut HookContext) -> BoxFuture<'a, Result<()>> {
+        match self.0.get(&ctx.method).cloned() {
+            Some(target) => Box::pin(async move { target.call(ctx).await }),
+            None => Box::pin(async move { Err(not_offered(&ctx.method)) }),
+        }
+    }
+}

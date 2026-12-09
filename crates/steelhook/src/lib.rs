@@ -1,6 +1,7 @@
 #![doc = include_str!("../../../README.md")]
 
 mod app;
+mod endpoint;
 mod error;
 pub mod hooks;
 mod method;
@@ -11,6 +12,7 @@ mod service;
 pub mod testing;
 
 pub use app::{App, AppBuilder, ResultTransform, ServiceConfig, ServiceRef};
+pub use endpoint::EndpointConfig;
 pub use error::{Error, Result};
 pub use hooks::{AroundHook, Hook, HookContext, Hooks, Next, around_fn, hook_fn};
 pub use method::Method;

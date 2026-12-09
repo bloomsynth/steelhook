@@ -55,6 +55,29 @@ let app = App::builder()
 let router = app.router(); // an axum::Router
 ```
 
+## An endpoint
+
+A service's `find` always returns a `Page`. When a path needs another shape,
+such as a short list sent as a plain array, mount an endpoint instead: each
+method is a closure, only the methods you register are offered, and any
+serializable result is allowed. Hooks, errors and the REST format work the
+same as for a service.
+
+```rust,ignore
+let app = App::builder()
+    .endpoint("tags", TagStore::new(db), |e| {
+        e.find(|store, params| async move {
+            store.all_tags(&params).await // Result<Vec<Tag>>: a plain JSON array
+        })
+        .get(|store, id: String, _params| async move { store.tag(&id).await })
+        .hooks(Hooks::new().before(require_user))
+    })
+    .build();
+```
+
+An endpoint's `find` doesn't page for you: read the `ListQuery` from the params
+and keep the list bounded yourself.
+
 ## REST
 
 | Request | Method |
@@ -66,7 +89,7 @@ let router = app.router(); // an axum::Router
 | `PATCH /todos/:id` | `patch` |
 | `DELETE /todos/:id` | `remove` |
 
-Lists are `{ "total", "limit", "skip", "data" }`. Errors are
+A service's lists are `{ "total", "limit", "skip", "data" }`. Errors are
 `{ "name", "message", "status", "data"?, "errors"? }`. Both can be changed by
 implementing `rest::Format`.
 
