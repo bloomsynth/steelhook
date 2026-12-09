@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "examples/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+steelhook = { path = "crates/steelhook", version = "0.1.0" }
+steelhook-mongodb = { path = "crates/steelhook-mongodb", version = "0.1.0" }
+steelhook-auth = { path = "crates/steelhook-auth", version = "0.1.0" }
+
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "json"] }
+bson = { version = "2.15", features = ["chrono-0_4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+futures = "0.3"
+http = "1"
+http-body-util = "0.1"
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
+mongodb = "3.3"
+percent-encoding = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+subtle = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
