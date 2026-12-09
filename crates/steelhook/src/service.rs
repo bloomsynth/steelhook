@@ -32,15 +32,19 @@ impl<T> Page<T> {
 /// `405 Method Not Allowed`.
 ///
 /// `Create` and `Patch` are the request bodies, deserialized before the method
-/// runs (a body that doesn't fit is a `400 Bad Request`). `Item` is what the
-/// methods return. Use `serde_json::Value` for a type a service doesn't need.
+/// runs (a body that doesn't fit is a `400 Bad Request`). `Item` is what `get`,
+/// `create`, `patch` and `remove` return, and `List` what `find` returns:
+/// usually `Page<Self::Item>`, or `Vec<Self::Item>` for a short list that is
+/// never paged, or any other value. Use `serde_json::Value` for a type a
+/// service doesn't need.
 pub trait Service: Send + Sync + 'static {
     type Id: FromStr + Send + 'static;
     type Item: Serialize + Send + 'static;
+    type List: Serialize + Send + 'static;
     type Create: DeserializeOwned + Send + 'static;
     type Patch: DeserializeOwned + Send + 'static;
 
-    fn find(&self, params: &Params) -> impl Future<Output = Result<Page<Self::Item>>> + Send {
+    fn find(&self, params: &Params) -> impl Future<Output = Result<Self::List>> + Send {
         let _ = params;
         async { Err(not_offered(&Method::Find)) }
     }

@@ -54,6 +54,7 @@ fn matches(todo: &Todo, filter: &Filter) -> bool {
 impl Service for Todos {
     type Id = u64;
     type Item = Todo;
+    type List = Page<Todo>;
     type Create = NewTodo;
     type Patch = TodoPatch;
 

@@ -231,6 +231,7 @@ impl AuthenticationService {
 impl Service for AuthenticationService {
     type Id = String;
     type Item = Value;
+    type List = Value;
     type Create = AuthRequest;
     type Patch = Value;
 
