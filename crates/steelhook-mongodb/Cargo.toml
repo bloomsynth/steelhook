@@ -1,6 +1,6 @@
 [package]
 name = "steelhook-mongodb"
-description = "MongoDB helpers for Steelhook services: list queries, pagination, transactions and errors"
+description = "MongoDB helpers for SteelHook services: list queries, pagination, transactions and errors"
 keywords = ["steelhook", "mongodb", "axum"]
 categories = ["web-programming::http-server", "database"]
 version.workspace = true

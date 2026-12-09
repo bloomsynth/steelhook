@@ -1,4 +1,4 @@
-//! Authentication for Steelhook apps.
+//! Authentication for SteelHook apps.
 //!
 //! - [`Jwt`] issues and verifies HS256 (or other) JWTs with configurable
 //!   audience, issuer, `typ` header and lifetime.

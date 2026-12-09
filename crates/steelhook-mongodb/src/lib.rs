@@ -1,4 +1,4 @@
-//! MongoDB helpers for Steelhook services.
+//! MongoDB helpers for SteelHook services.
 //!
 //! Services query MongoDB with the official driver. This crate adds only what
 //! should not depend on each query being written right:
