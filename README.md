@@ -28,7 +28,6 @@ struct Todos { /* a database handle */ }
 impl Service for Todos {
     type Id = String;
     type Item = Todo;
-    type List = Page<Todo>; // or Vec<Todo>, or any value
     type Create = NewTodo;
     type Patch = TodoPatch;
 

@@ -46,7 +46,6 @@ struct Orders {
 impl Service for Orders {
     type Id = ObjectId;
     type Item = Order;
-    type List = Page<Order>;
     type Create = NewOrder;
     type Patch = serde_json::Value;
 

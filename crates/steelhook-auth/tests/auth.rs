@@ -72,18 +72,17 @@ struct Whoami;
 impl Service for Whoami {
     type Id = String;
     type Item = Value;
-    type List = Value;
     type Create = Value;
     type Patch = Value;
 
-    async fn find(&self, params: &Params) -> Result<Value> {
+    async fn find(&self, params: &Params) -> Result<steelhook::Page<Value>> {
         let auth = params.get::<Authenticated>();
         let me = json!({
             "strategy": auth.map(|a| a.strategy.clone()),
             "user": params.get::<User>().map(|u| u.name.clone()),
             "apiKey": params.get::<ApiKey>().is_some(),
         });
-        Ok(me)
+        Ok(steelhook::Page { total: 1, limit: 1, skip: 0, data: vec![me] })
     }
 }
 
@@ -106,7 +105,7 @@ async fn whoami(client: &TestClient, header: Option<(&str, &str)>) -> (StatusCod
         req = req.header(name, value);
     }
     let res = req.send().await;
-    (res.status, if res.status.is_success() { res.body.clone() } else { res.body })
+    (res.status, if res.status.is_success() { res.body["data"][0].clone() } else { res.body })
 }
 
 #[test]
@@ -157,7 +156,7 @@ async fn authenticate_hook() {
 async fn internal_calls() {
     let (app, _) = setup();
     let me = app.service("whoami").find(Params::internal()).await.unwrap();
-    assert_eq!(me["strategy"], Value::Null, "internal calls skip authentication");
+    assert_eq!(me["data"][0]["strategy"], Value::Null, "internal calls skip authentication");
 
     let mut params = Params::internal();
     params
