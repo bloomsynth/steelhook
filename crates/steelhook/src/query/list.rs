@@ -259,11 +259,22 @@ fn parse_branch(branch: &Value, spec: &QuerySpec, depth: usize) -> Result<Filter
     })
 }
 
-/// A list sent as an array, as an object with index keys, or as one value.
+/// A list sent as an array, as an object with index keys (in index order), or
+/// as one value.
 fn as_list(value: &Value) -> Vec<&Value> {
     match value {
         Value::Array(items) => items.iter().collect(),
-        Value::Object(map) if map.keys().all(|k| k.parse::<usize>().is_ok()) => map.values().collect(),
+        Value::Object(map) => {
+            let indexed: Option<Vec<(usize, &Value)>> =
+                map.iter().map(|(k, v)| k.parse::<usize>().ok().map(|i| (i, v))).collect();
+            match indexed {
+                Some(mut items) => {
+                    items.sort_by_key(|(i, _)| *i);
+                    items.into_iter().map(|(_, v)| v).collect()
+                }
+                None => vec![value],
+            }
+        }
         other => vec![other],
     }
 }
@@ -450,6 +461,37 @@ mod tests {
             ])])
         );
         assert_eq!(q.extra.get("search"), Some(&json!("milk")));
+    }
+
+    #[test]
+    fn index_keyed_objects_are_lists_in_index_order() {
+        let q = ListQuery::parse(
+            &json!({ "$or": { "1": { "status": "open" }, "0": { "age": 1 } }, "age": { "$in": { "1": 5, "0": 4 } } }),
+            &spec(),
+        )
+        .unwrap();
+        assert_eq!(
+            q.filter,
+            Filter::And(vec![
+                Filter::Or(vec![
+                    cond("age", Op::Eq, QueryValue::Int(1)),
+                    cond("status", Op::Eq, QueryValue::String("open".into())),
+                ]),
+                cond("age", Op::In, QueryValue::List(vec![QueryValue::Int(4), QueryValue::Int(5)])),
+            ])
+        );
+    }
+
+    #[test]
+    fn url_or_branches_follow_their_indexes() {
+        let q = url("$or[1][status]=open&$or[0][age]=1").unwrap();
+        assert_eq!(
+            q.filter,
+            Filter::And(vec![Filter::Or(vec![
+                cond("age", Op::Eq, QueryValue::Int(1)),
+                cond("status", Op::Eq, QueryValue::String("open".into())),
+            ])])
+        );
     }
 
     #[test]

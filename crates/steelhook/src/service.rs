@@ -107,13 +107,13 @@ impl<S: Service> Target for ServiceTarget<S> {
     fn call<'a>(&'a self, ctx: &'a mut HookContext) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let service = &*self.0;
-            let result = match &ctx.method {
+            let result = match ctx.method() {
                 Method::Find => to_json(service.find(&ctx.params).await?)?,
                 Method::Get => to_json(service.get(parse_id(ctx)?, &ctx.params).await?)?,
                 Method::Create => to_json(service.create(ctx.data_as()?, &ctx.params).await?)?,
                 Method::Patch => to_json(service.patch(parse_id(ctx)?, ctx.data_as()?, &ctx.params).await?)?,
                 Method::Remove => to_json(service.remove(parse_id(ctx)?, &ctx.params).await?)?,
-                Method::Custom(_) => return Err(not_offered(&ctx.method)),
+                Method::Custom(_) => return Err(not_offered(ctx.method())),
             };
             ctx.result = Some(result);
             Ok(())

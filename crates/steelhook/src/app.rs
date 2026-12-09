@@ -74,12 +74,12 @@ impl App {
         let mounted = self
             .inner
             .services
-            .get(&*ctx.path)
-            .ok_or_else(|| Error::not_found(format!("Service `{}` not found", ctx.path)))?;
-        let target = match &ctx.method {
-            Method::Custom(name) => {
-                mounted.methods.get(name.as_ref()).cloned().ok_or_else(|| not_offered(&ctx.method))?
-            }
+            .get(ctx.path())
+            .ok_or_else(|| Error::not_found(format!("Service `{}` not found", ctx.path())))?;
+        // An unknown custom method still runs the hooks (authentication, rate
+        // limits, logging) and fails where the method would run.
+        let target = match ctx.method() {
+            Method::Custom(name) => mounted.methods.get(name.as_ref()).cloned().unwrap_or_else(|| Arc::new(NotOffered)),
             _ => mounted.target.clone(),
         };
         if ctx.params.app().is_none() {
@@ -90,6 +90,15 @@ impl App {
             None => target,
         };
         run_with_hooks(ctx, &self.inner.hooks, &mounted.hooks, target).await
+    }
+}
+
+/// The target of a custom method the service doesn't have.
+struct NotOffered;
+
+impl Target for NotOffered {
+    fn call<'a>(&'a self, ctx: &'a mut HookContext) -> futures::future::BoxFuture<'a, Result<()>> {
+        Box::pin(async move { Err(not_offered(ctx.method())) })
     }
 }
 
@@ -147,6 +156,9 @@ impl AppBuilder {
 
     /// Mounts a service and configures its custom methods and hooks.
     ///
+    /// Panics if the path is already mounted or a hook names a method that is
+    /// neither standard nor one of the service's custom methods.
+    ///
     /// ```ignore
     /// app.service_with("todos", todos, |s| {
     ///     s.method("complete", |svc, input: CompleteInput, params| async move { svc.complete(input, &params).await })
@@ -164,6 +176,7 @@ impl AppBuilder {
         let service = Arc::new(service);
         let config =
             configure(ServiceConfig { service: service.clone(), methods: HashMap::new(), hooks: Hooks::new() });
+        check_service_hooks(&path, &config.hooks, &config.methods);
         self.services.push(Mounted {
             path: Arc::from(path),
             target: Arc::new(ServiceTarget(service)),
@@ -194,6 +207,7 @@ impl AppBuilder {
         let mut config = configure(EndpointConfig::new(Arc::new(state)));
         let methods = std::mem::take(&mut config.methods);
         let hooks = std::mem::replace(&mut config.hooks, Hooks::new());
+        check_service_hooks(&path, &hooks, &methods);
         self.services.push(Mounted { path: Arc::from(path), target: config.into_target(), methods, hooks });
         self
     }
@@ -222,7 +236,11 @@ impl AppBuilder {
         self
     }
 
+    /// Builds the app.
+    ///
+    /// Panics if an app hook names a custom method that no service has.
     pub fn build(self) -> App {
+        self.hooks.check_methods("app hooks", |name| self.services.iter().any(|s| s.methods.contains_key(name)));
         let order = self.services.iter().map(|s| s.path.clone()).collect();
         let services = self.services.into_iter().map(|s| (s.path.to_string(), s)).collect();
         App {
@@ -236,6 +254,11 @@ impl AppBuilder {
             }),
         }
     }
+}
+
+/// Panics if a service's hooks name a custom method it doesn't have.
+fn check_service_hooks(path: &str, hooks: &Hooks, methods: &HashMap<String, Arc<dyn Target>>) {
+    hooks.check_methods(&format!("hooks of service `{path}`"), |name| methods.contains_key(name));
 }
 
 fn normalize_path(path: &str) -> String {

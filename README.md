@@ -89,16 +89,36 @@ and keep the list bounded yourself.
 | `PATCH /todos/:id` | `patch` |
 | `DELETE /todos/:id` | `remove` |
 
-A service's lists are `{ "total", "limit", "skip", "data" }`. Errors are
+Request bodies (`POST` and `PATCH` only) must be sent as `application/json`;
+other content types get `415`. A service's lists are
+`{ "total", "limit", "skip", "data" }`. Errors are
 `{ "name", "message", "status", "data"?, "errors"? }`. Both can be changed by
 implementing `rest::Format`.
 
 ## Hooks
 
-`around` hooks wrap the call; `before` hooks run app-wide first, then the
-service's; the method runs unless a before hook already set a result; `after`
-hooks run service first, then app-wide; `error` hooks see `ctx.error` and can
-recover by taking it out.
+Hooks are registered app-wide and per service, and nest like this, outermost
+first:
+
+```text
+app error hooks
+  app around hooks
+    service error hooks
+      service around hooks
+        before hooks (app, then service) -> method -> after hooks (service, then app)
+```
+
+`around` hooks wrap everything inside them and see its outcome. The method runs
+unless a before hook already set a result. `error` hooks run when anything
+inside them failed, with `ctx.error` set: a service's error hooks also see
+failures of its around hooks (a failed commit, say), and app error hooks see
+every failure. An error hook that takes the error out of `ctx.error` turns the
+call into a success for everything outside it.
+
+`before_on(["create", "patch"], hook)` runs a hook for some methods and
+`before_except(["find", "get"], hook)` for all others, including custom methods
+added later. Method names are checked when the app is built, and an unknown
+name panics, so a typo can't leave a method unguarded.
 
 ## Minimum Rust version
 

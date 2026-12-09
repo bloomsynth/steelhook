@@ -18,6 +18,13 @@ pub enum Provider {
 ///
 /// `extensions` is a type map for anything hooks add (the authenticated user,
 /// a database session) and that services read back with [`Params::get`].
+///
+/// There is no `Default`: trusted params are spelled out with
+/// [`Params::internal`].
+///
+/// ```compile_fail
+/// let params = steelhook::Params::default();
+/// ```
 #[derive(Clone, Debug)]
 pub struct Params {
     pub provider: Provider,
@@ -28,14 +35,9 @@ pub struct Params {
     pub extensions: Extensions,
 }
 
-impl Default for Params {
-    fn default() -> Self {
-        Self::internal()
-    }
-}
-
 impl Params {
-    /// Params for a call made by server code.
+    /// Params for a call made by server code, which hooks such as
+    /// authentication may trust.
     pub fn internal() -> Self {
         Self {
             provider: Provider::Internal,

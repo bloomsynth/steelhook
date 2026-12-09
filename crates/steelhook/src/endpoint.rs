@@ -173,9 +173,9 @@ struct EndpointTarget(HashMap<Method, Arc<dyn Target>>);
 
 impl Target for EndpointTarget {
     fn call<'a>(&'a self, ctx: &'a mut HookContext) -> BoxFuture<'a, Result<()>> {
-        match self.0.get(&ctx.method).cloned() {
+        match self.0.get(ctx.method()).cloned() {
             Some(target) => Box::pin(async move { target.call(ctx).await }),
-            None => Box::pin(async move { Err(not_offered(&ctx.method)) }),
+            None => Box::pin(async move { Err(not_offered(ctx.method())) }),
         }
     }
 }
