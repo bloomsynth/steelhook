@@ -1,0 +1,27 @@
+[package]
+name = "steelhook-auth"
+description = "Authentication for Steelhook: JWT, API keys, OAuth strategies and an authenticate hook"
+keywords = ["steelhook", "jwt", "authentication", "axum"]
+categories = ["web-programming::http-server", "authentication"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+futures.workspace = true
+http.workspace = true
+jsonwebtoken.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+steelhook.workspace = true
+subtle.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true

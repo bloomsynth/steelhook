@@ -1,0 +1,131 @@
+use std::future::Future;
+use std::marker::PhantomData;
+use std::str::FromStr;
+use std::sync::Arc;
+
+use futures::future::BoxFuture;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::error::{Error, Result};
+use crate::hooks::{HookContext, Target};
+use crate::method::Method;
+use crate::params::Params;
+
+/// One page of a list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Page<T> {
+    pub total: u64,
+    pub limit: u64,
+    pub skip: u64,
+    pub data: Vec<T>,
+}
+
+impl<T> Page<T> {
+    pub fn map<U>(self, f: impl FnMut(T) -> U) -> Page<U> {
+        Page { total: self.total, limit: self.limit, skip: self.skip, data: self.data.into_iter().map(f).collect() }
+    }
+}
+
+/// A resource with up to five standard methods. Methods left out answer
+/// `405 Method Not Allowed`.
+///
+/// `Create` and `Patch` are the request bodies, deserialized before the method
+/// runs (a body that doesn't fit is a `400 Bad Request`). `Item` is what the
+/// methods return. Use `serde_json::Value` for a type a service doesn't need.
+pub trait Service: Send + Sync + 'static {
+    type Id: FromStr + Send + 'static;
+    type Item: Serialize + Send + 'static;
+    type Create: DeserializeOwned + Send + 'static;
+    type Patch: DeserializeOwned + Send + 'static;
+
+    fn find(&self, params: &Params) -> impl Future<Output = Result<Page<Self::Item>>> + Send {
+        let _ = params;
+        async { Err(not_offered(&Method::Find)) }
+    }
+
+    fn get(&self, id: Self::Id, params: &Params) -> impl Future<Output = Result<Self::Item>> + Send {
+        let _ = (id, params);
+        async { Err(not_offered(&Method::Get)) }
+    }
+
+    fn create(&self, data: Self::Create, params: &Params) -> impl Future<Output = Result<Self::Item>> + Send {
+        let _ = (data, params);
+        async { Err(not_offered(&Method::Create)) }
+    }
+
+    fn patch(
+        &self,
+        id: Self::Id,
+        data: Self::Patch,
+        params: &Params,
+    ) -> impl Future<Output = Result<Self::Item>> + Send {
+        let _ = (id, data, params);
+        async { Err(not_offered(&Method::Patch)) }
+    }
+
+    fn remove(&self, id: Self::Id, params: &Params) -> impl Future<Output = Result<Self::Item>> + Send {
+        let _ = (id, params);
+        async { Err(not_offered(&Method::Remove)) }
+    }
+}
+
+pub(crate) fn not_offered(method: &Method) -> Error {
+    Error::method_not_allowed(format!("This service has no `{method}` method"))
+}
+
+fn to_json<T: Serialize>(value: T) -> Result<Value> {
+    serde_json::to_value(value).map_err(Error::internal)
+}
+
+fn parse_id<I: FromStr>(ctx: &HookContext) -> Result<I> {
+    let raw = ctx.id.as_deref().ok_or_else(|| Error::bad_request("An id is required"))?;
+    raw.parse().map_err(|_| Error::bad_request(format!("Invalid id `{raw}`")))
+}
+
+pub(crate) struct ServiceTarget<S>(pub Arc<S>);
+
+impl<S: Service> Target for ServiceTarget<S> {
+    fn call<'a>(&'a self, ctx: &'a mut HookContext) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let service = &*self.0;
+            let result = match &ctx.method {
+                Method::Find => to_json(service.find(&ctx.params).await?)?,
+                Method::Get => to_json(service.get(parse_id(ctx)?, &ctx.params).await?)?,
+                Method::Create => to_json(service.create(ctx.data_as()?, &ctx.params).await?)?,
+                Method::Patch => to_json(service.patch(parse_id(ctx)?, ctx.data_as()?, &ctx.params).await?)?,
+                Method::Remove => to_json(service.remove(parse_id(ctx)?, &ctx.params).await?)?,
+                Method::Custom(_) => return Err(not_offered(&ctx.method)),
+            };
+            ctx.result = Some(result);
+            Ok(())
+        })
+    }
+}
+
+/// A custom method: a closure that gets the service, the deserialized data and
+/// the params.
+pub(crate) struct MethodTarget<S, F, D, R> {
+    pub service: Arc<S>,
+    pub f: F,
+    pub _types: PhantomData<fn(D) -> R>,
+}
+
+impl<S, F, Fut, D, R> Target for MethodTarget<S, F, D, R>
+where
+    S: Send + Sync + 'static,
+    F: Fn(Arc<S>, D, Params) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<R>> + Send + 'static,
+    D: DeserializeOwned + Send + 'static,
+    R: Serialize + Send + 'static,
+{
+    fn call<'a>(&'a self, ctx: &'a mut HookContext) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let data: D = ctx.data_as()?;
+            let result = (self.f)(self.service.clone(), data, ctx.params.clone()).await?;
+            ctx.result = Some(to_json(result)?);
+            Ok(())
+        })
+    }
+}
