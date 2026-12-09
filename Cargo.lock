@@ -2243,6 +2243,7 @@ dependencies = [
  "steelhook",
  "steelhook-auth",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

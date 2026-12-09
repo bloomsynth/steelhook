@@ -16,7 +16,7 @@ Status: early (0.x).
 |---|---|
 | `steelhook` | Services, custom methods, hooks, typed errors, URL list queries with an allow-list and page limits, server-enforced scopes, a REST transport on axum with a pluggable format and an in-process test client (feature `rest`) |
 | `steelhook-mongodb` | Helpers around the official `mongodb` driver: list query to BSON filter and options, paginated finds, transactions in the request, error mapping, plain JSON for ObjectIds and dates |
-| `steelhook-auth` | An authentication service, a JWT strategy with configurable claims, an API-key strategy, a trait for OAuth strategies and an `authenticate` hook |
+| `steelhook-auth` | HMAC JWTs with key rotation, JWT, named API-key and OAuth strategies, an `authenticate` hook, a login/logout service, a replaceable header and response format and optional token revocation |
 
 ## A service
 
@@ -233,6 +233,35 @@ call into a success for everything outside it.
 `before_except(["find", "get"], hook)` for all others, including custom methods
 added later. Method names are checked when the app is built, and an unknown
 name panics, so a typo can't leave a method unguarded.
+
+## Authentication
+
+`steelhook-auth` builds an `Authentication` from a `Jwt` and a set of
+strategies, then hands out hooks that accept some of those strategies and a
+service to mount at `authentication` for logging in and out. A hook lets a call
+through when it was already authenticated by one of its own strategies, and
+otherwise authenticates it again, so a service can demand a JWT even when the
+app also accepts API keys.
+
+By default tokens come from an `Authorization: Bearer <token>` header (the
+scheme in any case) and API keys from `x-api-key`. Everything that touches the
+wire, which header schemes are read, what login answers and the messages of
+token errors, sits behind the `AuthFormat` trait, so an app can speak another
+client's format without changing the framework.
+
+Tokens are signed with HS256, HS384 or HS512, and the secret must be at least
+32, 48 or 64 bytes long; shorter secrets are refused unless explicitly allowed.
+Every token carries a `typ` header (`access` by default) that verification
+checks, so tokens of another kind signed with the same secret are refused.
+Older secrets can be kept for verification only while keys rotate. Tokens are
+stateless until a `Revocation` store is added: then logout revokes the token
+and revoked tokens are refused.
+
+The OAuth strategy exchanges an access token obtained by the client for a
+local login; it does not run the redirect flow. It asks the provider which
+application the token was issued to and refuses tokens issued to any
+application other than this one, since otherwise a token given to another app
+could be replayed here to log in as its user.
 
 ## Minimum Rust version
 

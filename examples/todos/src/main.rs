@@ -158,8 +158,12 @@ impl Service for Todos {
 
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let jwt = Jwt::new(JwtConfig::hs256("change-me"))?;
-    let auth = Authentication::new(jwt).strategy(ApiKeyStrategy::new(["demo-key"]));
+    // Set `JWT_SECRET` (at least 32 bytes) to keep tokens valid across
+    // restarts. Without it the secret is random, so tokens end with the process.
+    let secret = std::env::var("JWT_SECRET")
+        .unwrap_or_else(|_| format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()));
+    let jwt = Jwt::new(JwtConfig::hs256(secret))?;
+    let auth = Authentication::builder(jwt).strategy(ApiKeyStrategy::new().key("demo", "demo-key")).build();
 
     let app = App::builder()
         .service_with("todos", Todos::default(), |s| {

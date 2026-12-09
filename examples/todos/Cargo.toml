@@ -13,6 +13,7 @@ serde_json.workspace = true
 steelhook = { workspace = true, features = ["rest"] }
 steelhook-auth.workspace = true
 tokio = { workspace = true, features = ["net"] }
+uuid.workspace = true
 
 [lints]
 workspace = true

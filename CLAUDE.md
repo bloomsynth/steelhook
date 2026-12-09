@@ -13,7 +13,7 @@ An open-source Rust framework: services, hooks, custom methods, typed errors, UR
 
 - `crates/steelhook`: `Service` trait, endpoints (`endpoint.rs`: closures with any result shape), `App` builder, typed handles (`typed.rs`), hooks (`hooks.rs` documents the order), `Error`, `Params` with its server-made scope (`restrict`), `Timestamp`, `query/` (bracket query string parser and `ListQuery`/`QuerySpec` with separate filter/sort/select grants), and behind the default `rest` feature `rest.rs` (`Rest`: axum router, `Format`, body limit) and `testing.rs` (`TestClient`). Other crates depend on it with `default-features = false`.
 - `crates/steelhook-mongodb`: `filter_document` (scope, base and client filter under `$and`), `find_options`, `paginate`, `Transaction`/`TransactionHook`/`run_transaction`, `mongo_error`, `plain_json`
-- `crates/steelhook-auth`: `Jwt`, strategies (`JwtStrategy`, `ApiKeyStrategy`, `OAuthStrategy`), `Authentication` with `AuthenticateHook` and `AuthenticationService`
+- `crates/steelhook-auth`: `Jwt` (HS256/384/512, minimum secret lengths, `typ` check, rotation, `TokenError`), strategies (`JwtStrategy`, named `ApiKeyStrategy`, `OAuthStrategy` with an audience check), `Authentication::builder` with `AuthenticateHook`, `AuthenticationService`, `AuthFormat` (header and response wire format) and optional `Revocation`
 - `examples/todos`: runnable example
 - Planned: `steelhook-sql` (sqlx, PostgreSQL and SQLite)
 
