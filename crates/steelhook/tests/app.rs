@@ -452,3 +452,59 @@ async fn nested_paths() {
     assert_eq!(client.get("/admin/todos").send().await.body["total"], 1);
     assert_eq!(client.get("/admin").send().await.body["total"], 0);
 }
+
+struct Tags {
+    names: Vec<&'static str>,
+    log: Log,
+}
+
+fn endpoint_app(log: &Log) -> App {
+    let tags = Tags { names: vec!["home", "work"], log: log.clone() };
+    App::builder()
+        .hooks(Hooks::new().before(Record(log.clone(), "app-before")).after(Record(log.clone(), "app-after")))
+        .endpoint("tags", tags, |e| {
+            e.find(|tags: Arc<Tags>, _params| async move {
+                tags.log.push("find");
+                Ok(tags.names.clone())
+            })
+            .get(|tags: Arc<Tags>, index: usize, _params| async move {
+                tags.names.get(index).copied().ok_or_else(|| Error::not_found(format!("No tag {index}")))
+            })
+            .create(|_tags: Arc<Tags>, data: NewTodo, _params| async move { Ok(json!({ "created": data.title })) })
+            .method("count", |tags: Arc<Tags>, _data: Value, _params| async move { Ok(tags.names.len()) })
+            .hooks(Hooks::new().before(Record(log.clone(), "endpoint-before")))
+        })
+        .build()
+}
+
+#[tokio::test]
+async fn endpoint_returns_any_shape_through_hooks() {
+    let log = Log::default();
+    let client = TestClient::new(endpoint_app(&log).router());
+
+    let res = client.get("/tags").send().await;
+    assert_eq!(res.status, StatusCode::OK);
+    assert_eq!(res.body, json!(["home", "work"]), "a plain list, not a page");
+    assert_eq!(log.take(), ["app-before:find", "endpoint-before:find", "find", "app-after:find"]);
+
+    assert_eq!(client.get("/tags/1").send().await.body, json!("work"));
+    let res = client.post("/tags").json(&json!({ "title": "gym" })).send().await;
+    assert_eq!((res.status, res.body), (StatusCode::CREATED, json!({ "created": "gym" })));
+    assert_eq!(client.post("/tags/count").json(&json!({})).send().await.body, json!(2));
+}
+
+#[tokio::test]
+async fn endpoint_offers_only_registered_methods() {
+    let log = Log::default();
+    let client = TestClient::new(endpoint_app(&log).router());
+    for (res, status) in [
+        (client.get("/tags/9").send().await, 404),
+        (client.get("/tags/abc").send().await, 400),
+        (client.post("/tags").json(&json!({ "title": 5 })).send().await, 400),
+        (client.patch("/tags/1").json(&json!({})).send().await, 405),
+        (client.delete("/tags/1").send().await, 405),
+        (client.post("/tags/nope").json(&json!({})).send().await, 405),
+    ] {
+        assert_eq!(res.status.as_u16(), status, "{:?}", res.body);
+    }
+}

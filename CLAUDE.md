@@ -11,7 +11,7 @@ An open-source Rust framework: services, hooks, custom methods, typed errors, UR
 
 ## Layout
 
-- `crates/steelhook`: `Service` trait, `App` builder, hooks (`hooks.rs` documents the order), `Error`, `query/` (bracket query string parser and `ListQuery`/`QuerySpec`), `rest.rs` (axum router and `Format`), `testing.rs` (`TestClient`)
+- `crates/steelhook`: `Service` trait, endpoints (`endpoint.rs`: closures with any result shape), `App` builder, hooks (`hooks.rs` documents the order), `Error`, `query/` (bracket query string parser and `ListQuery`/`QuerySpec`), `rest.rs` (axum router and `Format`), `testing.rs` (`TestClient`)
 - `crates/steelhook-mongodb`: `filter_document`, `find_options`, `paginate`, `Transaction`/`TransactionHook`/`run_transaction`, `mongo_error`, `plain_json`
 - `crates/steelhook-auth`: `Jwt`, strategies (`JwtStrategy`, `ApiKeyStrategy`, `OAuthStrategy`), `Authentication` with `AuthenticateHook` and `AuthenticationService`
 - `examples/todos`: runnable example
