@@ -15,7 +15,7 @@ Status: early (0.x).
 | Crate | What it has |
 |---|---|
 | `steelhook` | Services, custom methods, hooks, typed errors, URL list queries with an allow-list and page limits, server-enforced scopes, a REST transport on axum with a pluggable format and an in-process test client (feature `rest`) |
-| `steelhook-mongodb` | Helpers around the official `mongodb` driver: list query to BSON filter and options, paginated finds, transactions in the request, error mapping, plain JSON for ObjectIds and dates |
+| `steelhook-mongodb` | Helpers around the official `mongodb` driver: list query to BSON filter and options, a scope filter for id lookups, paginated finds with optional totals, transactions in the request (mounted at or below any error hook that recovers), error mapping (`409` for duplicate keys and write conflicts), plain JSON for ObjectIds, dates and decimals |
 | `steelhook-auth` | HMAC JWTs with key rotation, JWT, named API-key and OAuth strategies, an `authenticate` hook, a login/logout service, a replaceable header and response format and optional token revocation |
 
 ## A service
@@ -131,7 +131,8 @@ example to the caller's own records. The scope is ANDed with the client's
 query: `params.list_query(&spec)` carries it in `ListQuery::scope`,
 `steelhook-mongodb` applies it, and nothing in the client query can remove or
 widen it. `get`, `patch` and `remove` read no list query, so a service that
-supports scoping applies `params.scope()` to its id lookups. The scope is part
+supports scoping applies `params.scope()` to its id lookups (with MongoDB,
+`steelhook_mongodb::scope_filter(params.scope(), doc! { "_id": id })`). The scope is part
 of the params, so passing them on to another service passes it on;
 `params.without_scope()` makes a copy without it.
 

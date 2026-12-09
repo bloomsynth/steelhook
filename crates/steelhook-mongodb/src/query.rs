@@ -52,10 +52,13 @@ fn to_document(filter: &Filter) -> Result<Document> {
                 Some(op) => doc! { field.as_str(): { op: value } },
             })
         }
+        // MongoDB refuses `{"$or": []}`; an empty `Or` matches nothing.
+        Filter::Or(branches) if branches.is_empty() => Ok(doc! { "$nor": [{}] }),
         Filter::Or(branches) => {
             let docs = branches.iter().map(to_document).collect::<Result<Vec<_>>>()?;
             Ok(doc! { "$or": docs })
         }
+        // An empty `And` merges into `{}`, which matches everything.
         Filter::And(items) => {
             let docs = items.iter().map(to_document).collect::<Result<Vec<_>>>()?;
             Ok(merge(docs))
@@ -99,16 +102,52 @@ fn is_operator_doc(doc: &Document) -> bool {
 /// The scope and `base` are what the server requires (for example
 /// `{"userId": me}`). They are joined with `$and`, so a client filter can
 /// never widen them.
+///
+/// An empty `Or` in the scope (say "any of the caller's teams" for a caller
+/// with none) matches nothing; an empty `And` matches everything.
 pub fn filter_document(query: &ListQuery, base: Option<Document>) -> Result<Document> {
-    let mut parts = query.scope.iter().map(to_document).collect::<Result<Vec<_>>>()?;
+    let mut parts = scope_parts(&query.scope)?;
     parts.extend(base);
     parts.push(to_document(&query.filter)?);
+    Ok(and(parts))
+}
+
+/// The filter for a lookup by id (`get`, `patch`, `remove`): the `$and` of a
+/// call's scope ([`Params::scope`](steelhook::Params::scope)) and a filter the
+/// server wrote, such as `doc! { "_id": id }`.
+///
+/// [`Params::restrict`](steelhook::Params::restrict) reaches `find` through
+/// the [`ListQuery`], but methods that take an id must apply the scope
+/// themselves, so that a scoped caller gets a `404` for a record outside it:
+///
+/// ```
+/// # use bson::{doc, oid::ObjectId};
+/// # use steelhook::Params;
+/// # fn get(params: &Params, id: ObjectId) -> steelhook::Result<()> {
+/// let filter = steelhook_mongodb::scope_filter(params.scope(), doc! { "_id": id })?;
+/// // collection.find_one(filter) ...
+/// # Ok(())
+/// # }
+/// ```
+pub fn scope_filter(scope: &[Filter], filter: Document) -> Result<Document> {
+    let mut parts = scope_parts(scope)?;
+    parts.push(filter);
+    Ok(and(parts))
+}
+
+fn scope_parts(scope: &[Filter]) -> Result<Vec<Document>> {
+    scope.iter().map(to_document).collect()
+}
+
+/// The `$and` of `parts`, without the empty ones (which match everything) and
+/// unwrapped when one is left.
+fn and(mut parts: Vec<Document>) -> Document {
     parts.retain(|part| !part.is_empty());
-    Ok(match parts.len() {
+    match parts.len() {
         0 => Document::new(),
         1 => parts.pop().expect("one part"),
         _ => doc! { "$and": parts },
-    })
+    }
 }
 
 /// Sort, skip, limit and projection for a list query.
@@ -122,7 +161,9 @@ pub fn find_options(query: &ListQuery) -> FindOptions {
         options.sort = Some(sort);
     }
     if query.skip > 0 {
-        options.skip = Some(query.skip);
+        // The driver can't encode a skip above `i64::MAX`; a spec with a huge
+        // `max_skip` must not turn that into a 500. No collection is that big.
+        options.skip = Some(query.skip.min(i64::MAX as u64));
     }
     options.limit = Some(i64::try_from(query.limit).unwrap_or(i64::MAX));
     if let Some(fields) = &query.select {
@@ -133,6 +174,10 @@ pub fn find_options(query: &ListQuery) -> FindOptions {
 
 /// Runs a list query: the total and one page. With `$limit=0` only the total.
 /// Pass a session to read inside a transaction.
+///
+/// When the query's [`count_total`](steelhook::QuerySpec::count_total) is
+/// off, no count runs and the page's `total` is `None`; with `$limit=0` as
+/// well, no query runs at all.
 ///
 /// `$select` returns partial documents, so a service that makes fields
 /// [`selectable`](steelhook::QuerySpec::selectable) needs an item type whose
@@ -148,6 +193,27 @@ where
 {
     let filter = filter_document(query, base)?;
     let options = find_options(query);
+    if !query.count_total {
+        if query.limit == 0 {
+            return Ok(Page::new(query, Vec::new(), None));
+        }
+        let data = match session {
+            Some(session) => {
+                let mut cursor =
+                    collection.find(filter).with_options(options).session(&mut *session).await.map_mongo_err()?;
+                cursor.stream(&mut *session).try_collect().await.map_mongo_err()?
+            }
+            None => collection
+                .find(filter)
+                .with_options(options)
+                .await
+                .map_mongo_err()?
+                .try_collect()
+                .await
+                .map_mongo_err()?,
+        };
+        return Ok(Page::new(query, data, None));
+    }
     let page = |total, data| Page::new(query, data, Some(total));
     match session {
         Some(session) => {
@@ -291,6 +357,54 @@ mod tests {
     fn invalid_ids_are_bad_requests() {
         let query = ListQuery::parse(&json!({ "userId": "nope" }), &spec()).unwrap();
         assert_eq!(filter_document(&query, None).unwrap_err().status(), 400);
+    }
+
+    #[test]
+    fn empty_logical_filters() {
+        let nothing = doc! { "$nor": [{}] };
+        let or = |items| Filter::Or(items);
+        let and = |items| Filter::And(items);
+        let a = Filter::Condition { field: "status".into(), op: Op::Eq, value: QueryValue::String("a".into()) };
+        assert_eq!(to_document(&or(vec![])).unwrap(), nothing);
+        assert_eq!(to_document(&and(vec![])).unwrap(), doc! {});
+        assert_eq!(to_document(&and(vec![or(vec![])])).unwrap(), nothing);
+        assert_eq!(to_document(&and(vec![a.clone(), or(vec![])])).unwrap(), doc! { "status": "a", "$nor": [{}] });
+        assert_eq!(
+            to_document(&or(vec![or(vec![]), a.clone()])).unwrap(),
+            doc! { "$or": [nothing.clone(), { "status": "a" }] }
+        );
+        assert_eq!(to_document(&or(vec![and(vec![])])).unwrap(), doc! { "$or": [{}] });
+
+        // In a scope: nothing for an empty `Or`, no restriction for an empty `And`.
+        let query = scoped(json!({}), vec![or(vec![])]);
+        assert_eq!(filter_document(&query, None).unwrap(), nothing);
+        let query = scoped(json!({}), vec![and(vec![])]);
+        assert_eq!(filter_document(&query, None).unwrap(), doc! {});
+    }
+
+    #[test]
+    fn scope_filters_for_ids() {
+        let me = oid("64b7f0c2a1b2c3d4e5f60718");
+        let id = oid("64b7f0c2a1b2c3d4e5f60720");
+        assert_eq!(scope_filter(&[], doc! { "_id": id }).unwrap(), doc! { "_id": id });
+        assert_eq!(scope_filter(&[owner(me)], doc! {}).unwrap(), doc! { "userId": me });
+        assert_eq!(
+            scope_filter(&[owner(me), Filter::And(vec![])], doc! { "_id": id }).unwrap(),
+            doc! { "$and": [{ "userId": me }, { "_id": id }] }
+        );
+        assert_eq!(
+            scope_filter(&[Filter::Or(vec![])], doc! { "_id": id }).unwrap(),
+            doc! { "$and": [{ "$nor": [{}] }, { "_id": id }] }
+        );
+        let bad = Filter::Condition { field: "userId".into(), op: Op::Eq, value: QueryValue::Id("nope".into()) };
+        assert_eq!(scope_filter(&[bad], doc! {}).unwrap_err().status(), 400);
+    }
+
+    #[test]
+    fn huge_skips_are_clamped() {
+        let spec = spec().max_skip(u64::MAX);
+        let query = ListQuery::parse(&json!({ "$skip": u64::MAX.to_string() }), &spec).unwrap();
+        assert_eq!(find_options(&query).skip, Some(i64::MAX as u64));
     }
 
     #[test]
