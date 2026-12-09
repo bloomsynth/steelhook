@@ -9,7 +9,7 @@ rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-steelhook = { path = "crates/steelhook", version = "0.1.0" }
+steelhook = { path = "crates/steelhook", version = "0.1.0", default-features = false }
 steelhook-mongodb = { path = "crates/steelhook-mongodb", version = "0.1.0" }
 steelhook-auth = { path = "crates/steelhook-auth", version = "0.1.0" }
 

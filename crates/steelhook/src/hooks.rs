@@ -46,7 +46,6 @@ use crate::method::Method;
 use crate::params::Params;
 
 /// The state of one service call, shared by its hooks.
-#[derive(Debug)]
 ///
 /// The app, the service path and the method are fixed for the call and can
 /// only be read, so a hook can't switch a call to a method whose hooks didn't
@@ -58,6 +57,8 @@ use crate::params::Params;
 ///     ctx.method = steelhook::Method::Remove;
 /// }
 /// ```
+#[derive(Debug)]
+#[non_exhaustive]
 pub struct HookContext {
     app: App,
     path: Arc<str>,

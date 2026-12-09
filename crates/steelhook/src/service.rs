@@ -12,17 +12,28 @@ use crate::error::{Error, Result};
 use crate::hooks::{HookContext, Target};
 use crate::method::Method;
 use crate::params::Params;
+use crate::query::ListQuery;
 
-/// One page of a list.
+/// One page of a list: `{ "total"?, "limit", "skip", "data" }`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Page<T> {
-    pub total: u64,
+    /// How many items match in all, when counted (see
+    /// [`QuerySpec::count_total`](crate::QuerySpec::count_total)); left out
+    /// of the JSON when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
     pub limit: u64,
     pub skip: u64,
     pub data: Vec<T>,
 }
 
 impl<T> Page<T> {
+    /// A page of `data` for `query`, with its limit and skip, and `total`
+    /// when it was counted.
+    pub fn new(query: &ListQuery, data: Vec<T>, total: Option<u64>) -> Self {
+        Self { total, limit: query.limit, skip: query.skip, data }
+    }
+
     pub fn map<U>(self, f: impl FnMut(T) -> U) -> Page<U> {
         Page { total: self.total, limit: self.limit, skip: self.skip, data: self.data.into_iter().map(f).collect() }
     }
@@ -34,6 +45,11 @@ impl<T> Page<T> {
 /// `Create` and `Patch` are the request bodies, deserialized before the method
 /// runs (a body that doesn't fit is a `400 Bad Request`). `Item` is what the
 /// methods return. Use `serde_json::Value` for a type a service doesn't need.
+///
+/// Hooks may restrict a call with [`Params::restrict`]. `find` gets that
+/// scope through [`Params::list_query`], but `get`, `patch` and `remove` don't
+/// parse a list query: a service that supports scoping must apply
+/// [`Params::scope`] to its id lookups too.
 pub trait Service: Send + Sync + 'static {
     type Id: FromStr + Send + 'static;
     type Item: Serialize + Send + 'static;

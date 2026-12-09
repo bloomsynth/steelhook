@@ -6,7 +6,15 @@ use serde_json::{Map, Value};
 use crate::error::{Error, Result};
 
 /// Limits for [`parse_query_string_with`].
+///
+/// ```
+/// use steelhook::query::QueryStringLimits;
+///
+/// let limits = QueryStringLimits::default().max_pairs(200).max_index(20);
+/// assert_eq!((limits.max_pairs, limits.max_depth, limits.max_index), (200, 5, 20));
+/// ```
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct QueryStringLimits {
     /// Most `key=value` pairs read.
     pub max_pairs: usize,
@@ -17,8 +25,26 @@ pub struct QueryStringLimits {
 }
 
 impl Default for QueryStringLimits {
+    /// 1000 pairs, depth 5, indexes up to 100.
     fn default() -> Self {
         Self { max_pairs: 1000, max_depth: 5, max_index: 100 }
+    }
+}
+
+impl QueryStringLimits {
+    pub fn max_pairs(mut self, pairs: usize) -> Self {
+        self.max_pairs = pairs;
+        self
+    }
+
+    pub fn max_depth(mut self, depth: usize) -> Self {
+        self.max_depth = depth;
+        self
+    }
+
+    pub fn max_index(mut self, index: usize) -> Self {
+        self.max_index = index;
+        self
     }
 }
 
@@ -274,14 +300,14 @@ mod tests {
 
     #[test]
     fn index_limits_still_apply() {
-        let limits = QueryStringLimits { max_pairs: 3, max_depth: 2, max_index: 10 };
+        let limits = QueryStringLimits::default().max_pairs(3).max_depth(2).max_index(10);
         assert!(parse_query_string_with("a[10]=x", limits).is_ok());
         assert!(parse_query_string_with("a[11]=x", limits).is_err());
         assert!(parse_query_string_with("a[0][b]=x", limits).is_ok());
         assert!(parse_query_string_with("a[0][b][c]=x", limits).is_err());
         assert!(parse_query_string_with("a[]=1&a[]=2&a[]=3&a[]=4", limits).is_err());
         // A huge index takes no more room than a small one.
-        let wide = QueryStringLimits { max_index: usize::MAX, ..QueryStringLimits::default() };
+        let wide = QueryStringLimits::default().max_index(usize::MAX);
         let parsed = parse_query_string_with(&format!("a[{}]=x&a[0]=y", usize::MAX), wide).unwrap();
         assert_eq!(parsed, json!({ "a": ["y", "x"] }));
         assert!(parse_query_string_with(&format!("a[{}]=x&a[]=y", usize::MAX), wide).is_err());

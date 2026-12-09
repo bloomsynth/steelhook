@@ -9,7 +9,8 @@ use steelhook::{Error, Filter, ListQuery, Op, Page, QueryValue, Result};
 use crate::error::MongoErrorExt;
 
 /// A query value as BSON. `Id` values must be valid ObjectIds; integers are
-/// 64-bit (MongoDB compares numbers across types).
+/// 64-bit (MongoDB compares numbers across types). A kind of value this crate
+/// doesn't know is a `400`, never dropped.
 pub fn query_value_to_bson(value: &QueryValue) -> Result<Bson> {
     Ok(match value {
         QueryValue::Null => Bson::Null,
@@ -20,14 +21,17 @@ pub fn query_value_to_bson(value: &QueryValue) -> Result<Bson> {
         QueryValue::Id(s) => {
             Bson::ObjectId(ObjectId::parse_str(s).map_err(|_| Error::bad_request(format!("Invalid id `{s}`")))?)
         }
-        QueryValue::DateTime(dt) => Bson::DateTime(bson::DateTime::from_millis(dt.timestamp_millis())),
+        QueryValue::DateTime(t) => Bson::DateTime(bson::DateTime::from_millis(t.as_millis())),
         QueryValue::List(items) => Bson::Array(items.iter().map(query_value_to_bson).collect::<Result<_>>()?),
+        other => return Err(Error::bad_request(format!("Query value {other:?} is not supported"))),
     })
 }
 
-fn operator(op: Op) -> Option<&'static str> {
-    Some(match op {
-        Op::Eq => return None,
+/// The MongoDB operator for `op`; `None` for plain equality. An operator this
+/// crate doesn't know is a `400`.
+fn operator(op: Op) -> Result<Option<&'static str>> {
+    Ok(Some(match op {
+        Op::Eq => return Ok(None),
         Op::Ne => "$ne",
         Op::Lt => "$lt",
         Op::Lte => "$lte",
@@ -35,14 +39,15 @@ fn operator(op: Op) -> Option<&'static str> {
         Op::Gte => "$gte",
         Op::In => "$in",
         Op::Nin => "$nin",
-    })
+        other => return Err(Error::bad_request(format!("Query operator {other:?} is not supported"))),
+    }))
 }
 
 fn to_document(filter: &Filter) -> Result<Document> {
     match filter {
         Filter::Condition { field, op, value } => {
             let value = query_value_to_bson(value)?;
-            Ok(match operator(*op) {
+            Ok(match operator(*op)? {
                 None => doc! { field.as_str(): value },
                 Some(op) => doc! { field.as_str(): { op: value } },
             })
@@ -55,6 +60,7 @@ fn to_document(filter: &Filter) -> Result<Document> {
             let docs = items.iter().map(to_document).collect::<Result<Vec<_>>>()?;
             Ok(merge(docs))
         }
+        other => Err(Error::bad_request(format!("Query filter {other:?} is not supported"))),
     }
 }
 
@@ -86,16 +92,22 @@ fn is_operator_doc(doc: &Document) -> bool {
     !doc.is_empty() && doc.keys().all(|k| k.starts_with('$'))
 }
 
-/// The BSON filter for a list query, combined with the service's own filter.
+/// The BSON filter for a list query: the `$and` of the query's scope (from
+/// [`Params::restrict`](steelhook::Params::restrict)), the service's own
+/// `base` filter and the client's filter.
 ///
-/// `base` is what the server requires (for example `{"userId": me}`). It is
-/// joined with `$and`, so a client filter can never widen it.
+/// The scope and `base` are what the server requires (for example
+/// `{"userId": me}`). They are joined with `$and`, so a client filter can
+/// never widen them.
 pub fn filter_document(query: &ListQuery, base: Option<Document>) -> Result<Document> {
-    let client = to_document(&query.filter)?;
-    Ok(match base {
-        Some(base) if !base.is_empty() && !client.is_empty() => doc! { "$and": [base, client] },
-        Some(base) if !base.is_empty() => base,
-        _ => client,
+    let mut parts = query.scope.iter().map(to_document).collect::<Result<Vec<_>>>()?;
+    parts.extend(base);
+    parts.push(to_document(&query.filter)?);
+    parts.retain(|part| !part.is_empty());
+    Ok(match parts.len() {
+        0 => Document::new(),
+        1 => parts.pop().expect("one part"),
+        _ => doc! { "$and": parts },
     })
 }
 
@@ -122,8 +134,9 @@ pub fn find_options(query: &ListQuery) -> FindOptions {
 /// Runs a list query: the total and one page. With `$limit=0` only the total.
 /// Pass a session to read inside a transaction.
 ///
-/// `$select` returns partial documents, so a service that allows it needs an
-/// item type whose fields are optional (or `Document`).
+/// `$select` returns partial documents, so a service that makes fields
+/// [`selectable`](steelhook::QuerySpec::selectable) needs an item type whose
+/// fields are optional (or `Document`).
 pub async fn paginate<T>(
     collection: &Collection<T>,
     query: &ListQuery,
@@ -135,7 +148,7 @@ where
 {
     let filter = filter_document(query, base)?;
     let options = find_options(query);
-    let page = |total, data| Page { total, limit: query.limit, skip: query.skip, data };
+    let page = |total, data| Page::new(query, data, Some(total));
     match session {
         Some(session) => {
             let total = collection.count_documents(filter.clone()).session(&mut *session).await.map_mongo_err()?;
@@ -163,7 +176,7 @@ where
 mod tests {
     use super::*;
     use serde_json::json;
-    use steelhook::{FieldType, QuerySpec};
+    use steelhook::{FieldType, Params, QuerySpec};
 
     fn spec() -> QuerySpec {
         QuerySpec::new()
@@ -171,6 +184,63 @@ mod tests {
             .field("age", FieldType::Integer)
             .field("userId", FieldType::Id)
             .field("createdAt", FieldType::DateTime)
+            .selectable(["status"])
+    }
+
+    fn oid(hex: &str) -> ObjectId {
+        ObjectId::parse_str(hex).unwrap()
+    }
+
+    fn owner(id: ObjectId) -> Filter {
+        Filter::Condition { field: "userId".into(), op: Op::Eq, value: QueryValue::Id(id.to_hex()) }
+    }
+
+    fn scoped(raw: serde_json::Value, scope: Vec<Filter>) -> ListQuery {
+        let mut params = Params::with_query(raw);
+        for filter in scope {
+            params.restrict(filter);
+        }
+        params.list_query(&spec()).unwrap()
+    }
+
+    #[test]
+    fn scope_is_anded_with_base_and_client() {
+        let me = oid("64b7f0c2a1b2c3d4e5f60718");
+        let other = oid("64b7f0c2a1b2c3d4e5f60719");
+        let query = scoped(json!({ "status": "open" }), vec![owner(me)]);
+        assert_eq!(filter_document(&query, None).unwrap(), doc! { "$and": [{ "userId": me }, { "status": "open" }] });
+        assert_eq!(
+            filter_document(&query, Some(doc! { "age": { "$lt": 9_i64 } })).unwrap(),
+            doc! { "$and": [{ "userId": me }, { "age": { "$lt": 9_i64 } }, { "status": "open" }] }
+        );
+        let alone = scoped(json!({}), vec![owner(me)]);
+        assert_eq!(filter_document(&alone, None).unwrap(), doc! { "userId": me });
+
+        // The client can't widen the scope, with `$or` or by naming the field.
+        let widen = scoped(
+            json!({ "$or": [{ "userId": other.to_hex() }, { "status": "open" }], "userId": other.to_hex() }),
+            vec![owner(me)],
+        );
+        assert_eq!(
+            filter_document(&widen, None).unwrap(),
+            doc! { "$and": [
+                { "userId": me },
+                { "$or": [{ "userId": other }, { "status": "open" }], "userId": other },
+            ] }
+        );
+
+        // Several restrictions all apply.
+        let two = scoped(json!({}), vec![owner(me), owner(other)]);
+        assert_eq!(filter_document(&two, None).unwrap(), doc! { "$and": [{ "userId": me }, { "userId": other }] });
+    }
+
+    #[test]
+    fn scope_errors_are_not_skipped() {
+        let query = scoped(
+            json!({}),
+            vec![Filter::Condition { field: "userId".into(), op: Op::Eq, value: QueryValue::Id("nope".into()) }],
+        );
+        assert_eq!(filter_document(&query, None).unwrap_err().status(), 400);
     }
 
     fn filter(raw: serde_json::Value) -> Document {

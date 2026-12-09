@@ -3,6 +3,7 @@ use std::fmt;
 
 /// A service method: one of the five standard ones or a custom method by name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Method {
     Find,
     Get,

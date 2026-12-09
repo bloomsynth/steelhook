@@ -9,7 +9,9 @@ use mongodb::{Collection, IndexModel};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use steelhook::testing::TestClient;
-use steelhook::{App, Error, FieldType, Hooks, Page, Params, QuerySpec, Result, Service, hook_fn};
+use steelhook::{
+    App, Error, FieldType, Filter, Hooks, Op, Page, Params, QuerySpec, QueryValue, Result, Service, hook_fn,
+};
 use steelhook_mongodb::{Mongo, MongoErrorExt, Transaction, TransactionHook, paginate, plain_json, run_transaction};
 
 async fn database() -> Option<Mongo> {
@@ -41,6 +43,19 @@ struct NewOrder {
 
 struct Orders {
     collection: Collection<Order>,
+    spec: QuerySpec,
+}
+
+impl Orders {
+    fn new(collection: Collection<Order>) -> Self {
+        let spec = QuerySpec::new()
+            .field("name", FieldType::String)
+            .field("amount", FieldType::Integer)
+            .field("userId", FieldType::Id)
+            .field("createdAt", FieldType::DateTime)
+            .max_limit(2);
+        Self { collection, spec }
+    }
 }
 
 impl Service for Orders {
@@ -50,13 +65,7 @@ impl Service for Orders {
     type Patch = serde_json::Value;
 
     async fn find(&self, params: &Params) -> Result<Page<Order>> {
-        let spec = QuerySpec::new()
-            .field("name", FieldType::String)
-            .field("amount", FieldType::Integer)
-            .field("userId", FieldType::Id)
-            .field("createdAt", FieldType::DateTime)
-            .max_limit(2);
-        let query = params.list_query(&spec)?;
+        let query = params.list_query(&self.spec)?;
         let base = params.header("x-only-small").map(|_| doc! { "amount": { "$lt": 100_i64 } });
         paginate(&self.collection, &query, base, None).await
     }
@@ -102,7 +111,7 @@ async fn app(mongo: &Mongo, hooks: Hooks) -> App {
         .await
         .unwrap();
     App::builder()
-        .service_with("orders", Orders { collection }, |s| s.hooks(hooks))
+        .service_with("orders", Orders::new(collection), |s| s.hooks(hooks))
         .transform_results(plain_json)
         .build()
 }
@@ -138,7 +147,7 @@ async fn rest_round_trip_with_plain_json_and_pagination() {
     let res = client.get(&format!("/orders?amount[$gte]=20&userId={}", user.to_hex())).send().await;
     assert_eq!(res.body["total"], 2, "{:?}", res.body);
 
-    let spec = QuerySpec::new().field("name", FieldType::String);
+    let spec = QuerySpec::new().field("name", FieldType::String).selectable(["name"]);
     let query = steelhook::ListQuery::parse(&json!({ "$select": ["name"], "name": "book" }), &spec).unwrap();
     let page = paginate(&mongo.collection::<Document>("orders"), &query, None, None).await.unwrap();
     assert_eq!(page.data[0].keys().collect::<Vec<_>>(), ["_id", "name"], "selected fields only");
@@ -153,6 +162,48 @@ async fn rest_round_trip_with_plain_json_and_pagination() {
     assert_eq!(res.body["total"], 3);
 
     assert_eq!(client.get("/orders?userId=zzz").send().await.status, StatusCode::BAD_REQUEST);
+    for refused in ["/orders?$skip=18446744073709551615", "/orders?$select[]=name"] {
+        assert_eq!(
+            client.get(refused).send().await.status,
+            StatusCode::BAD_REQUEST,
+            "{refused}: a 400, not a driver 500"
+        );
+    }
+    mongo.database().drop().await.unwrap();
+}
+
+#[tokio::test]
+async fn scope_restricts_finds() {
+    let Some(mongo) = database().await else { return };
+    let (me, other) = (ObjectId::new(), ObjectId::new());
+    let hooks = Hooks::new().before_on(
+        ["find"],
+        hook_fn(move |ctx| {
+            Box::pin(async move {
+                if ctx.params.header("x-user").is_some() {
+                    ctx.params.restrict(Filter::Condition {
+                        field: "userId".into(),
+                        op: Op::Eq,
+                        value: QueryValue::Id(me.to_hex()),
+                    });
+                }
+                Ok(())
+            })
+        }),
+    );
+    let client = TestClient::new(app(&mongo, hooks).await.router());
+    for (name, user) in [("mine", me), ("theirs", other), ("also theirs", other)] {
+        let res =
+            client.post("/orders").json(&json!({ "name": name, "amount": 1, "userId": user.to_hex() })).send().await;
+        assert_eq!(res.status, StatusCode::CREATED);
+    }
+    assert_eq!(client.get("/orders").send().await.body["total"], 3);
+    let res = client.get("/orders").header("x-user", "1").send().await;
+    assert_eq!((res.body["total"].clone(), res.body["data"][0]["name"].clone()), (json!(1), json!("mine")));
+    let widen = format!("/orders?$or[0][userId]={}&$or[1][name]=theirs", other.to_hex());
+    assert_eq!(client.get(&widen).header("x-user", "1").send().await.body["total"], 0);
+    let named = format!("/orders?userId={}", other.to_hex());
+    assert_eq!(client.get(&named).header("x-user", "1").send().await.body["total"], 0);
     mongo.database().drop().await.unwrap();
 }
 

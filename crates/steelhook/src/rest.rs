@@ -20,6 +20,8 @@
 //! HTTP methods on a service's paths answer `405 Method Not Allowed` through
 //! the format, with an `Allow` header.
 
+use std::sync::Arc;
+
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::{Path, Request};
@@ -76,36 +78,73 @@ pub fn json_response(status: StatusCode, body: &Value) -> Response {
     (status, [(CONTENT_TYPE, HeaderValue::from_static("application/json"))], bytes).into_response()
 }
 
-impl App {
+/// The REST transport for an [`App`]: its format and body limit, and the
+/// router built from them.
+///
+/// ```
+/// use steelhook::rest::{DefaultFormat, Rest};
+///
+/// let app = steelhook::App::builder().build();
+/// let rest = Rest::new(app).format(DefaultFormat).body_limit(64 * 1024);
+/// let router = axum::Router::new().merge(rest.router()).fallback(rest.not_found_handler());
+/// ```
+#[derive(Clone)]
+pub struct Rest {
+    app: App,
+    format: Arc<dyn Format>,
+    body_limit: usize,
+}
+
+impl std::fmt::Debug for Rest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Rest").field("app", &self.app).field("body_limit", &self.body_limit).finish()
+    }
+}
+
+impl Rest {
+    /// REST for `app` with [`DefaultFormat`] and a body limit of 2 MiB.
+    pub fn new(app: App) -> Self {
+        Self { app, format: Arc::new(DefaultFormat), body_limit: 2 * 1024 * 1024 }
+    }
+
+    /// The request and response format.
+    pub fn format(mut self, format: impl Format) -> Self {
+        self.format = Arc::new(format);
+        self
+    }
+
+    /// Largest request body in bytes (default 2 MiB); larger ones get `413`.
+    pub fn body_limit(mut self, bytes: usize) -> Self {
+        self.body_limit = bytes;
+        self
+    }
+
     /// An axum router with every service mounted. Add middleware with
     /// `Router::layer` and merge it into a larger router as needed.
     ///
     /// The router has no fallback for unknown paths, so it can be merged into
     /// a router that has one (axum refuses to merge two routers that both
-    /// have a fallback). See [`App::not_found_handler`] for a 404 in the
-    /// app's format.
+    /// have a fallback). See [`Rest::not_found_handler`] for a 404 in the
+    /// format.
     pub fn router(&self) -> Router {
+        let shared = Arc::new(self.clone());
         let mut router = Router::new();
-        for path in self.paths() {
+        for path in self.app.paths() {
             let collection = format!("/{path}");
             let item = format!("/{path}/{{id}}");
-            router = router.route(&collection, self.collection_routes(path)).route(&item, self.item_routes(path));
+            router =
+                router.route(&collection, collection_routes(&shared, path)).route(&item, item_routes(&shared, path));
         }
         router
     }
 
     /// A handler for `Router::fallback` that answers `404 Not Found` through
-    /// the app's [`Format`]. Not installed by [`App::router`]; add it to the
-    /// outermost router:
-    ///
-    /// ```
-    /// # let app = steelhook::App::builder().build();
-    /// let router = axum::Router::new().merge(app.router()).fallback(app.not_found_handler());
-    /// ```
+    /// the [`Format`]. Not installed by [`Rest::router`]; add it to the
+    /// outermost router, as in the example on [`Rest`].
     pub fn not_found_handler(
         &self,
     ) -> impl Fn(Request) -> BoxFuture<'static, Response> + Clone + Send + Sync + 'static {
-        let format = self.inner.format.clone();
+        let format = self.format.clone();
         move |req: Request| {
             let error = Error::not_found("No such route");
             tracing::debug!(path = %req.uri().path(), method = %req.method(), status = 404, "unknown path");
@@ -114,36 +153,10 @@ impl App {
         }
     }
 
-    fn collection_routes(&self, path: &str) -> MethodRouter {
-        let (find_app, find_path) = (self.clone(), path.to_owned());
-        let (post_app, post_path) = (self.clone(), path.to_owned());
-        get(move |req: Request| async move { find_app.handle(find_path, Method::Find, None, req).await })
-            .post(move |req: Request| async move {
-                let method = post_app.custom_method_from_header(&req).unwrap_or(Method::Create);
-                post_app.handle(post_path, method, None, req).await
-            })
-            .fallback(self.method_not_allowed())
-    }
-
-    fn item_routes(&self, path: &str) -> MethodRouter {
-        let route = |method: Method| {
-            let (app, path) = (self.clone(), path.to_owned());
-            move |Path(id): Path<String>, req: Request| async move { app.handle(path, method, Some(id), req).await }
-        };
-        let (app, custom_path) = (self.clone(), path.to_owned());
-        get(route(Method::Get))
-            .patch(route(Method::Patch))
-            .delete(route(Method::Remove))
-            .merge(post(move |Path(name): Path<String>, req: Request| async move {
-                app.handle(custom_path, Method::custom(name), None, req).await
-            }))
-            .fallback(self.method_not_allowed())
-    }
-
     /// The answer for an HTTP method a route doesn't have. axum adds the
     /// `Allow` header.
     fn method_not_allowed(&self) -> impl Fn(Request) -> BoxFuture<'static, Response> + Clone + Send + Sync + 'static {
-        let format = self.inner.format.clone();
+        let format = self.format.clone();
         move |req: Request| {
             let error = Error::method_not_allowed(format!("`{}` is not supported here", req.method()));
             tracing::debug!(path = %req.uri().path(), method = %req.method(), status = 405, "unsupported HTTP method");
@@ -153,27 +166,26 @@ impl App {
     }
 
     fn custom_method_from_header(&self, req: &Request) -> Option<Method> {
-        let header = self.inner.format.method_header()?;
+        let header = self.format.method_header()?;
         let name = req.headers().get(header)?.to_str().ok()?.trim();
         (!name.is_empty()).then(|| Method::custom(name.to_owned()))
     }
 
     async fn handle(&self, path: String, method: Method, id: Option<String>, req: Request) -> Response {
-        let format = self.inner.format.clone();
         let ctx = match self.read_request(path.clone(), method.clone(), id, req).await {
             Ok(ctx) => ctx,
             Err(error) => {
                 log_error(&path, &method, &error);
-                return format.error(&error);
+                return self.format.error(&error);
             }
         };
-        let mut ctx = self.execute(ctx).await;
+        let mut ctx = self.app.execute(ctx).await;
         let mut response = match ctx.error.take() {
             Some(error) => {
                 log_error(ctx.path(), ctx.method(), &error);
-                format.error(&error)
+                self.format.error(&error)
             }
-            None => format.success(&mut ctx),
+            None => self.format.success(&mut ctx),
         };
         // Headers set by hooks replace those of the format, and keep every
         // value (several `Set-Cookie`, for example).
@@ -196,17 +208,54 @@ impl App {
         req: Request,
     ) -> Result<HookContext> {
         let (parts, body) = req.into_parts();
-        let query = self.inner.format.parse_query(parts.uri.query().unwrap_or(""))?;
+        let query = self.format.parse_query(parts.uri.query().unwrap_or(""))?;
         let data = if parts.method == http::Method::POST || parts.method == http::Method::PATCH {
-            read_body(&parts.headers, body, self.inner.body_limit).await?
+            read_body(&parts.headers, body, self.body_limit).await?
         } else {
             None
         };
-        let params = Params { provider: Provider::Rest, query, headers: parts.headers, extensions: parts.extensions };
-        let mut ctx = HookContext::new(self.clone(), path, method, params);
+        let mut params = Params::new(Provider::Rest);
+        params.query = query;
+        params.headers = parts.headers;
+        params.extensions = parts.extensions;
+        let mut ctx = HookContext::new(self.app.clone(), path, method, params);
         ctx.id = id;
         ctx.data = data;
         Ok(ctx)
+    }
+}
+
+fn collection_routes(rest: &Arc<Rest>, path: &str) -> MethodRouter {
+    let (find, find_path) = (rest.clone(), path.to_owned());
+    let (post_rest, post_path) = (rest.clone(), path.to_owned());
+    get(move |req: Request| async move { find.handle(find_path, Method::Find, None, req).await })
+        .post(move |req: Request| async move {
+            let method = post_rest.custom_method_from_header(&req).unwrap_or(Method::Create);
+            post_rest.handle(post_path, method, None, req).await
+        })
+        .fallback(rest.method_not_allowed())
+}
+
+fn item_routes(rest: &Arc<Rest>, path: &str) -> MethodRouter {
+    let route = |method: Method| {
+        let (rest, path) = (rest.clone(), path.to_owned());
+        move |Path(id): Path<String>, req: Request| async move { rest.handle(path, method, Some(id), req).await }
+    };
+    let (custom, custom_path) = (rest.clone(), path.to_owned());
+    get(route(Method::Get))
+        .patch(route(Method::Patch))
+        .delete(route(Method::Remove))
+        .merge(post(move |Path(name): Path<String>, req: Request| async move {
+            custom.handle(custom_path, Method::custom(name), None, req).await
+        }))
+        .fallback(rest.method_not_allowed())
+}
+
+impl App {
+    /// The REST router with the default format and body limit: a shortcut
+    /// for `Rest::new(app.clone()).router()`. Use [`Rest`] to change them.
+    pub fn router(&self) -> Router {
+        Rest::new(self.clone()).router()
     }
 }
 

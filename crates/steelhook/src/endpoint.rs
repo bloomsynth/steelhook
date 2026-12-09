@@ -24,6 +24,34 @@ use crate::service::{custom_method, not_offered, parse_id, to_json};
 /// needs, such as a database handle. An endpoint's `find` doesn't page by
 /// itself: read [`ListQuery`](crate::ListQuery) from the params and bound the
 /// list in the closure.
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use serde::Deserialize;
+/// use steelhook::{App, Error, Params, QuerySpec};
+///
+/// struct Names(Vec<String>);
+///
+/// #[derive(Deserialize)]
+/// struct NewName {
+///     name: String,
+/// }
+///
+/// let app = App::builder()
+///     .endpoint("names", Names(vec!["Ada".into(), "Grace".into()]), |e| {
+///         e.find(|names: Arc<Names>, params: Params| async move {
+///             let query = params.list_query(&QuerySpec::new().max_limit(20))?;
+///             Ok(names.0.iter().skip(query.skip as usize).take(query.limit as usize).cloned().collect::<Vec<_>>())
+///         })
+///         .get(|names: Arc<Names>, index: usize, _params| async move {
+///             names.0.get(index).cloned().ok_or_else(|| Error::not_found("No such name"))
+///         })
+///         .create(|_names: Arc<Names>, data: NewName, _params| async move { Ok(data.name.len()) })
+///     })
+///     .build();
+/// # let _ = app;
+/// ```
 pub struct EndpointConfig<S> {
     state: Arc<S>,
     standard: HashMap<Method, Arc<dyn Target>>,

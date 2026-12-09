@@ -1,10 +1,10 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use axum::Router;
 use http::{HeaderName, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use steelhook::rest::Format;
+use steelhook::rest::{Format, Rest};
 use steelhook::testing::TestClient;
 use steelhook::{
     App, AroundHook, Error, FieldType, Filter, Hook, HookContext, Hooks, Method, Next, Op, Page, Params, Provider,
@@ -18,13 +18,13 @@ struct Todo {
     done: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewTodo {
     title: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TodoPatch {
     done: Option<bool>,
@@ -49,8 +49,18 @@ impl Log {
     }
 }
 
-fn spec() -> QuerySpec {
-    QuerySpec::new().field("done", FieldType::Boolean).field("title", FieldType::String).max_limit(3)
+static SPEC: LazyLock<QuerySpec> =
+    LazyLock::new(|| QuerySpec::new().field("done", FieldType::Boolean).field("title", FieldType::String).max_limit(3));
+
+/// Only what these tests filter on: equality on `done` and `title`.
+fn matches(todo: &Todo, filter: &Filter) -> bool {
+    match filter {
+        Filter::And(all) => all.iter().all(|f| matches(todo, f)),
+        Filter::Or(any) => any.iter().any(|f| matches(todo, f)),
+        Filter::Condition { field, op: Op::Eq, value: QueryValue::Bool(b) } if field == "done" => todo.done == *b,
+        Filter::Condition { field, op: Op::Eq, value: QueryValue::String(t) } if field == "title" => todo.title == *t,
+        other => panic!("unexpected filter {other:?}"),
+    }
 }
 
 impl Todos {
@@ -67,23 +77,13 @@ impl Service for Todos {
 
     async fn find(&self, params: &Params) -> Result<Page<Todo>> {
         self.log.push("find");
-        let query = params.list_query(&spec())?;
+        let query = params.list_query(&SPEC)?;
+        let filter = query.scoped_filter();
         let items = self.items.lock().unwrap();
-        let matching: Vec<Todo> = items
-            .iter()
-            .filter(|t| {
-                let Filter::And(conds) = &query.filter else { return true };
-                conds.iter().all(|c| match c {
-                    Filter::Condition { field, op: Op::Eq, value: QueryValue::Bool(b) } if field == "done" => {
-                        t.done == *b
-                    }
-                    _ => true,
-                })
-            })
-            .cloned()
-            .collect();
+        let matching: Vec<Todo> = items.iter().filter(|t| matches(t, &filter)).cloned().collect();
         let data = matching.iter().skip(query.skip as usize).take(query.limit as usize).cloned().collect();
-        Ok(Page { total: matching.len() as u64, limit: query.limit, skip: query.skip, data })
+        let total = query.count_total.then_some(matching.len() as u64);
+        Ok(Page::new(&query, data, total))
     }
 
     async fn get(&self, id: u64, params: &Params) -> Result<Todo> {
@@ -228,8 +228,12 @@ async fn request_errors() {
 
 #[tokio::test]
 async fn body_limit() {
-    let app = App::builder().service("todos", Todos::default()).body_limit(64).build();
-    let res = TestClient::new(app.router()).post("/todos").json(&json!({ "title": "x".repeat(100) })).send().await;
+    let app = App::builder().service("todos", Todos::default()).build();
+    let res = TestClient::new(Rest::new(app).body_limit(64).router())
+        .post("/todos")
+        .json(&json!({ "title": "x".repeat(100) }))
+        .send()
+        .await;
     assert_eq!(res.status, StatusCode::PAYLOAD_TOO_LARGE);
 }
 
@@ -374,9 +378,8 @@ async fn formats_can_use_a_method_header() {
         .service_with("todos", Todos::default(), |s| {
             s.method("count", |svc: Arc<Todos>, _: Value, _| async move { Ok(svc.items.lock().unwrap().len()) })
         })
-        .format(HeaderFormat(HeaderName::from_static("x-call")))
         .build();
-    let client = TestClient::new(app.router());
+    let client = TestClient::new(Rest::new(app).format(HeaderFormat(HeaderName::from_static("x-call"))).router());
     let res = client.post("/todos").header("x-call", "count").json(&json!({})).send().await;
     assert_eq!(res.body, json!(0));
     let res = client.get("/todos/zz").send().await;
@@ -873,11 +876,8 @@ async fn hook_headers_keep_every_value_and_replace_the_formats() {
 
 #[tokio::test]
 async fn unsupported_http_methods_answer_through_the_format() {
-    let app = App::builder()
-        .service("todos", Todos::default())
-        .format(HeaderFormat(HeaderName::from_static("x-call")))
-        .build();
-    let client = TestClient::new(app.router());
+    let app = App::builder().service("todos", Todos::default()).build();
+    let client = TestClient::new(Rest::new(app).format(HeaderFormat(HeaderName::from_static("x-call"))).router());
     for (res, allow) in [
         (client.request(http::Method::PUT, "/todos/1").json(&json!({})).send().await, "GET,HEAD,PATCH,DELETE,POST"),
         (client.delete("/todos").send().await, "GET,HEAD,POST"),
@@ -900,7 +900,8 @@ async fn unknown_paths_through_the_format_are_opt_in() {
     let res = TestClient::new(custom).get("/nope").send().await;
     assert_eq!(res.bytes, b"custom");
 
-    let router = Router::new().merge(app.router()).fallback(app.not_found_handler());
+    let rest = Rest::new(app);
+    let router = Router::new().merge(rest.router()).fallback(rest.not_found_handler());
     let client = TestClient::new(router);
     let res = client.get("/nope/deeper").send().await;
     assert_eq!(res.status, StatusCode::NOT_FOUND);
@@ -909,79 +910,117 @@ async fn unknown_paths_through_the_format_are_opt_in() {
     assert_eq!(client.delete("/todos").send().await.status, StatusCode::METHOD_NOT_ALLOWED);
 }
 
-mod logs {
-    use std::sync::{Arc, Mutex};
-
-    use tracing::field::{Field, Visit};
-    use tracing::span::{Attributes, Id, Record};
-    use tracing::subscriber::Interest;
-    use tracing::{Event, Level, Metadata, Subscriber};
-
-    /// Keeps every event as its level and `name=value` fields.
-    #[derive(Clone, Default)]
-    pub struct Capture(pub Arc<Mutex<Vec<(Level, String)>>>);
-
-    struct Fields(String);
-
-    impl Visit for Fields {
-        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-            self.0.push_str(&format!("{}={:?} ", field.name(), value));
-        }
-        fn record_str(&mut self, field: &Field, value: &str) {
-            self.0.push_str(&format!("{}={} ", field.name(), value));
-        }
-    }
-
-    impl Subscriber for Capture {
-        fn register_callsite(&self, _: &'static Metadata<'static>) -> Interest {
-            Interest::sometimes()
-        }
-        fn enabled(&self, _: &Metadata<'_>) -> bool {
-            true
-        }
-        fn new_span(&self, _: &Attributes<'_>) -> Id {
-            Id::from_u64(1)
-        }
-        fn record(&self, _: &Id, _: &Record<'_>) {}
-        fn record_follows_from(&self, _: &Id, _: &Id) {}
-        fn event(&self, event: &Event<'_>) {
-            let mut fields = Fields(String::new());
-            event.record(&mut fields);
-            self.0.lock().unwrap().push((*event.metadata().level(), fields.0));
-        }
-        fn enter(&self, _: &Id) {}
-        fn exit(&self, _: &Id) {}
-    }
+fn only_done() -> Filter {
+    Filter::Condition { field: "done".into(), op: Op::Eq, value: QueryValue::Bool(true) }
 }
 
 #[tokio::test]
-async fn client_errors_are_logged_at_debug() {
-    let capture = logs::Capture::default();
-    let _guard = tracing::subscriber::set_default(capture.clone());
-    let hooks = Hooks::new().before_on(
-        ["create"],
-        hook_fn(|_| {
-            Box::pin(async {
-                Err(Error::conflict("Already exists").with_source(std::io::Error::other("unique index on title")))
+async fn scope_restricts_find_and_travels_to_nested_calls() {
+    let restrict = hook_fn(|ctx| {
+        Box::pin(async move {
+            if ctx.params.header("x-scope").is_some() {
+                ctx.params.restrict(only_done());
+            }
+            Ok(())
+        })
+    });
+    let app = App::builder()
+        .service_with("todos", Todos::default(), |s| {
+            s.method("totals", |_: Arc<Todos>, _: Value, params: Params| async move {
+                let todos = params.app().unwrap().service("todos");
+                let scoped = todos.find(params.clone()).await?;
+                let all = todos.find(params.without_scope()).await?;
+                Ok(json!({ "scoped": scoped["total"], "all": all["total"] }))
             })
-        }),
-    );
-    let app = app_with(
-        &Log::default(),
-        hooks.before_on(["get"], hook_fn(|_| Box::pin(async { Err(Error::internal("db down")) }))),
-        Hooks::new(),
-    );
-    let client = TestClient::new(app.router());
-    assert_eq!(client.post("/todos").json(&json!({ "title": "a" })).send().await.status, StatusCode::CONFLICT);
-    assert_eq!(client.get("/todos/1").send().await.status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(client.post("/todos").raw_body("x").send().await.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+            .hooks(Hooks::new().before_on(["find", "totals"], restrict))
+        })
+        .build();
+    let todos = app.service("todos");
+    for title in ["a", "b", "c"] {
+        todos.create(json!({ "title": title }), Params::internal()).await.unwrap();
+    }
+    todos.patch(2, json!({ "done": true }), Params::internal()).await.unwrap();
 
-    let events = capture.0.lock().unwrap().clone();
-    let find = |needle: &str| events.iter().find(|(_, fields)| fields.contains(needle)).cloned();
-    let (level, fields) = find("status=409").expect("the 409 is logged");
-    assert_eq!(level, tracing::Level::DEBUG);
-    assert!(fields.contains("path=todos") && fields.contains("method=create"), "{fields}");
-    assert!(fields.contains("unique index on title"), "the source is logged: {fields}");
-    assert_eq!(find("status=500").expect("the 500 is logged").0, tracing::Level::ERROR);
-    assert_eq!(find("status=415").expect("the 415 is logged").0, tracing::Level::DEBUG);
+    let client = TestClient::new(app.router());
+    let total = |res: steelhook::testing::TestResponse| res.body["total"].clone();
+    assert_eq!(total(client.get("/todos").send().await), 3);
+    assert_eq!(total(client.get("/todos").header("x-scope", "1").send().await), 1);
+    assert_eq!(total(client.get("/todos?done=false").header("x-scope", "1").send().await), 0);
+    let widen = client.get("/todos?$or[0][done]=false&$or[1][done]=true").header("x-scope", "1").send().await;
+    assert_eq!(total(widen), 1, "a client $or can't widen the scope");
+
+    // Passing the params on passes the scope on; a copy without it sees all.
+    let mut params = Params::internal();
+    params.restrict(only_done());
+    let res = todos.method("totals", json!(null), params).await.unwrap();
+    assert_eq!(res, json!({ "scoped": 1, "all": 3 }));
+}
+
+#[test]
+fn pages_leave_out_a_missing_total() {
+    let query = steelhook::ListQuery::parse(&json!({ "$limit": 2, "$skip": 1 }), &QuerySpec::new()).unwrap();
+    let page = Page::new(&query, vec![1, 2], None);
+    assert_eq!(serde_json::to_value(&page).unwrap(), json!({ "limit": 2, "skip": 1, "data": [1, 2] }));
+    let counted = Page::new(&query, vec![1], Some(7));
+    assert_eq!(serde_json::to_value(&counted).unwrap(), json!({ "total": 7, "limit": 2, "skip": 1, "data": [1] }));
+    let back: Page<u8> = serde_json::from_value(json!({ "limit": 2, "skip": 1, "data": [] })).unwrap();
+    assert_eq!(back.total, None);
+}
+
+fn source_of(err: &Error) -> String {
+    std::error::Error::source(err).map(|s| s.to_string()).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn typed_handles_use_the_service_types() {
+    let (app, log) = plain_app();
+    let todos = app.typed::<Todos>("todos").unwrap();
+    let created: Todo = todos.create(NewTodo { title: "typed".into() }, Params::internal()).await.unwrap();
+    assert_eq!(created, Todo { id: 1, title: "typed".into(), done: false });
+    let patched = todos.patch(1, TodoPatch { done: Some(true), title: None }, Params::internal()).await.unwrap();
+    assert!(patched.done);
+    assert_eq!(todos.get(1, Params::internal()).await.unwrap().title, "typed");
+    let page = todos.find(Params::internal()).await.unwrap();
+    assert_eq!((page.total, page.data.len()), (Some(1), 1));
+    assert_eq!(log.take(), ["create", "patch", "get:Internal", "find"], "calls went through the service");
+    let err = todos.remove(1, Params::internal()).await.unwrap_err();
+    assert_eq!(err.status(), StatusCode::METHOD_NOT_ALLOWED, "service errors pass through");
+
+    let renamed = todos.untyped().method("prefix_all", json!({ "prefix": "re: " }), Params::internal()).await.unwrap();
+    assert_eq!(renamed, json!({ "renamed": 1 }), "custom methods through the untyped handle");
+    assert_eq!(todos.get(1, Params::internal()).await.unwrap().title, "re: typed");
+    assert_eq!(todos.untyped().path(), "todos");
+
+    let err = app.typed::<Tags>("todos").unwrap_err();
+    assert_eq!(err.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(source_of(&err).contains("not `app::Tags`"), "{}", source_of(&err));
+    assert!(source_of(&app.typed::<Todos>("missing").unwrap_err()).contains("no service is mounted at `missing`"));
+    let tags = endpoint_app(&Log::default());
+    assert!(source_of(&tags.typed::<Todos>("tags").unwrap_err()).contains("is an endpoint"));
+}
+
+impl Service for Tags {
+    type Id = usize;
+    type Item = String;
+    type Create = Value;
+    type Patch = Value;
+}
+
+#[tokio::test]
+async fn typed_results_reshaped_by_hooks_are_server_errors() {
+    let hooks = Hooks::new().after(hook_fn(|ctx| {
+        Box::pin(async move {
+            ctx.result = Some(json!({ "wrapped": ctx.result.take() }));
+            Ok(())
+        })
+    }));
+    let app = app_with(&Log::default(), hooks, Hooks::new());
+    let err = app.typed::<Todos>("todos").unwrap().create(NewTodo { title: "x".into() }, Params::internal()).await;
+    let err = err.unwrap_err();
+    assert_eq!((err.status(), err.message()), (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error"));
+    assert!(
+        source_of(&err).contains("the result of `create` on `todos` doesn't fit `app::Todo`"),
+        "{}",
+        source_of(&err)
+    );
 }

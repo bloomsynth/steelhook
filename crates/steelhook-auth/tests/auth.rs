@@ -82,7 +82,8 @@ impl Service for Whoami {
             "user": params.get::<User>().map(|u| u.name.clone()),
             "apiKey": params.get::<ApiKey>().is_some(),
         });
-        Ok(steelhook::Page { total: 1, limit: 1, skip: 0, data: vec![me] })
+        let query = params.list_query(&steelhook::QuerySpec::new())?;
+        Ok(steelhook::Page::new(&query, vec![me], Some(1)))
     }
 }
 

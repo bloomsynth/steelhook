@@ -1,3 +1,4 @@
+use std::any::TypeId;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -10,7 +11,6 @@ use crate::error::{Error, Result};
 use crate::hooks::{HookContext, Hooks, Target, run_with_hooks};
 use crate::method::Method;
 use crate::params::Params;
-use crate::rest::{DefaultFormat, Format};
 use crate::service::{Service, ServiceTarget, custom_method, not_offered};
 
 /// Rewrites every result before after hooks see it, for example to turn
@@ -19,6 +19,8 @@ pub type ResultTransform = fn(&mut Value);
 
 pub(crate) struct Mounted {
     pub path: Arc<str>,
+    /// The [`Service`] type, for [`App::typed`]; `None` for endpoints.
+    pub service_type: Option<(TypeId, &'static str)>,
     pub target: Arc<dyn Target>,
     pub methods: HashMap<String, Arc<dyn Target>>,
     pub hooks: Hooks,
@@ -28,9 +30,7 @@ pub(crate) struct AppInner {
     pub services: HashMap<String, Mounted>,
     pub order: Vec<Arc<str>>,
     pub hooks: Hooks,
-    pub format: Arc<dyn Format>,
     pub transform: Option<ResultTransform>,
-    pub body_limit: usize,
 }
 
 /// A set of services with their hooks. Cheap to clone.
@@ -123,20 +123,12 @@ impl Target for Transformed {
 pub struct AppBuilder {
     services: Vec<Mounted>,
     hooks: Hooks,
-    format: Arc<dyn Format>,
     transform: Option<ResultTransform>,
-    body_limit: usize,
 }
 
 impl Default for AppBuilder {
     fn default() -> Self {
-        Self {
-            services: Vec::new(),
-            hooks: Hooks::new(),
-            format: Arc::new(DefaultFormat),
-            transform: None,
-            body_limit: 2 * 1024 * 1024,
-        }
+        Self { services: Vec::new(), hooks: Hooks::new(), transform: None }
     }
 }
 
@@ -159,11 +151,47 @@ impl AppBuilder {
     /// Panics if the path is already mounted or a hook names a method that is
     /// neither standard nor one of the service's custom methods.
     ///
-    /// ```ignore
-    /// app.service_with("todos", todos, |s| {
-    ///     s.method("complete", |svc, input: CompleteInput, params| async move { svc.complete(input, &params).await })
-    ///         .hooks(Hooks::new().before(authenticate))
-    /// })
+    /// ```
+    /// use std::sync::{Arc, Mutex};
+    ///
+    /// use serde::Deserialize;
+    /// use serde_json::Value;
+    /// use steelhook::{App, Error, Hooks, Service, hook_fn};
+    ///
+    /// #[derive(Default)]
+    /// struct Counter(Mutex<i64>);
+    ///
+    /// impl Service for Counter {
+    ///     type Id = String;
+    ///     type Item = Value;
+    ///     type Create = Value;
+    ///     type Patch = Value;
+    /// }
+    ///
+    /// #[derive(Deserialize)]
+    /// struct AddInput {
+    ///     by: i64,
+    /// }
+    ///
+    /// let internal_only = hook_fn(|ctx| {
+    ///     Box::pin(async move {
+    ///         if ctx.params.is_external() {
+    ///             return Err(Error::forbidden("Internal calls only"));
+    ///         }
+    ///         Ok(())
+    ///     })
+    /// });
+    /// let app = App::builder()
+    ///     .service_with("counter", Counter::default(), |s| {
+    ///         s.method("add", |counter: Arc<Counter>, input: AddInput, _params| async move {
+    ///             let mut value = counter.0.lock().unwrap();
+    ///             *value += input.by;
+    ///             Ok(*value)
+    ///         })
+    ///         .hooks(Hooks::new().before_on(["add"], internal_only))
+    ///     })
+    ///     .build();
+    /// # let _ = app;
     /// ```
     pub fn service_with<S: Service>(
         mut self,
@@ -179,6 +207,7 @@ impl AppBuilder {
         check_service_hooks(&path, &config.hooks, &config.methods);
         self.services.push(Mounted {
             path: Arc::from(path),
+            service_type: Some((TypeId::of::<S>(), std::any::type_name::<S>())),
             target: Arc::new(ServiceTarget(service)),
             methods: config.methods,
             hooks: config.hooks,
@@ -190,11 +219,17 @@ impl AppBuilder {
     /// the [`Service`] trait, offering only the methods it registers, each
     /// with any result type. See [`EndpointConfig`].
     ///
-    /// ```ignore
-    /// app.endpoint("tags", TagStore::new(db), |e| {
-    ///     e.find(|store, params| async move { store.all_tags(&params).await })
-    ///         .hooks(Hooks::new().before(authenticate))
-    /// })
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use steelhook::{App, Params};
+    ///
+    /// let app = App::builder()
+    ///     .endpoint("tags", vec!["home", "work"], |e| {
+    ///         e.find(|tags: Arc<Vec<&'static str>>, _params: Params| async move { Ok(tags.to_vec()) })
+    ///     })
+    ///     .build();
+    /// # let _ = app;
     /// ```
     pub fn endpoint<S: Send + Sync + 'static>(
         mut self,
@@ -208,7 +243,13 @@ impl AppBuilder {
         let methods = std::mem::take(&mut config.methods);
         let hooks = std::mem::replace(&mut config.hooks, Hooks::new());
         check_service_hooks(&path, &hooks, &methods);
-        self.services.push(Mounted { path: Arc::from(path), target: config.into_target(), methods, hooks });
+        self.services.push(Mounted {
+            path: Arc::from(path),
+            service_type: None,
+            target: config.into_target(),
+            methods,
+            hooks,
+        });
         self
     }
 
@@ -218,21 +259,9 @@ impl AppBuilder {
         self
     }
 
-    /// The REST request and response format.
-    pub fn format(mut self, format: impl Format) -> Self {
-        self.format = Arc::new(format);
-        self
-    }
-
     /// See [`ResultTransform`].
     pub fn transform_results(mut self, transform: ResultTransform) -> Self {
         self.transform = Some(transform);
-        self
-    }
-
-    /// Largest REST request body in bytes (default 2 MiB).
-    pub fn body_limit(mut self, bytes: usize) -> Self {
-        self.body_limit = bytes;
         self
     }
 
@@ -243,16 +272,7 @@ impl AppBuilder {
         self.hooks.check_methods("app hooks", |name| self.services.iter().any(|s| s.methods.contains_key(name)));
         let order = self.services.iter().map(|s| s.path.clone()).collect();
         let services = self.services.into_iter().map(|s| (s.path.to_string(), s)).collect();
-        App {
-            inner: Arc::new(AppInner {
-                services,
-                order,
-                hooks: self.hooks,
-                format: self.format,
-                transform: self.transform,
-                body_limit: self.body_limit,
-            }),
-        }
+        App { inner: Arc::new(AppInner { services, order, hooks: self.hooks, transform: self.transform }) }
     }
 }
 
@@ -313,6 +333,11 @@ pub struct ServiceRef {
 }
 
 impl ServiceRef {
+    /// The service path.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
     /// Calls any method and returns its result as JSON.
     pub async fn call(
         &self,
