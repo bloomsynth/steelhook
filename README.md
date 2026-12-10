@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/steelhook-banner-dark.png">
-    <img src="assets/steelhook-banner.png" alt="SteelHook: a backend framework for Rust, built from services and hooks. Every call runs inside app and service hooks, around your method.">
+    <img src="assets/steelhook-banner.png" alt="SteelHook: a Rust backend framework without the lock-in. Done for you: routes and status codes; filtering, sorting, paging; errors and auth. Up to you: your database and queries, endpoints and custom methods, axum middleware, response format.">
   </picture>
 </p>
 
