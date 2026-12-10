@@ -95,6 +95,15 @@ pub trait Service: Send + Sync + 'static {
     /// `remove` without an id. What it removes is up to the service: the
     /// caller's session, or every record within [`Params::scope`], for
     /// example. Hooks run as for any `remove`, with `ctx.id` set to `None`.
+    ///
+    /// The query string is parsed into `params.query` but not checked
+    /// against any [`QuerySpec`](crate::QuerySpec). Ignore it, or read it with
+    /// [`Params::list_query`] and a spec, so a client can't widen what is
+    /// removed.
+    ///
+    /// Which form runs is decided by `ctx.id` when the method is called, so a
+    /// hook that clears the id of `DELETE /<path>/<id>` turns it into this
+    /// call.
     fn remove_without_id(&self, params: &Params) -> impl Future<Output = Result<Self::Item>> + Send {
         let _ = params;
         async { Err(no_remove_without_id()) }

@@ -442,8 +442,8 @@ impl Hook for AuthenticateHook {
 /// logs out (`DELETE /<path>`, or `DELETE /<path>/<id>` with the id ignored)
 /// the `accessToken` of an [`Authenticate`] request when the params carry one
 /// (only server code inserts it), and otherwise the token in the
-/// `Authorization` header. It refuses a revoked token and revokes the token when the
-/// [`Authentication`] has a [`Revocation`]. Both answer through
+/// `Authorization` header. It refuses a revoked token and revokes the token
+/// when the [`Authentication`] has a [`Revocation`]. Both answer through
 /// [`AuthFormat::response`].
 ///
 /// Mount it with only strategies that identify an entity; see

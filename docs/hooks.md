@@ -150,6 +150,16 @@ app error hooks
   of the method. App error hooks see every failure, including one in an app
   around hook.
 
+## Methods a service doesn't have
+
+A call to a method the service doesn't have runs the hooks like any other and
+fails with a `405` where the method would run. This includes a custom method
+it lacks, `PATCH /todos/1` without `patch`, and `DELETE /todos` on a service
+without `remove_without_id`: an unauthenticated request there gets the
+authentication hook's `401`, not the `405`. Before hooks for `remove` can see
+`ctx.id` set to `None` (from `DELETE /todos`), so check it rather than unwrap
+it.
+
 ## Answering without the method
 
 A before hook that sets a result skips the service method. The remaining

@@ -965,6 +965,7 @@ async fn remove_without_id_is_opt_in() {
 
     let res = client.delete("/todos").send().await;
     assert_eq!(res.status, StatusCode::METHOD_NOT_ALLOWED, "a service without it refuses: {:?}", res.body);
+    assert!(!res.headers.contains_key("allow"), "the route has DELETE; the service refuses it, as `DELETE /todos/1`");
     assert_eq!(res.body["message"], "This service has no `remove` without an id");
     assert_eq!(seen.take(), ["remove:None"], "hooks still run first, as for any method a service lacks");
 
@@ -975,6 +976,15 @@ async fn remove_without_id_is_opt_in() {
     assert_eq!(typed.remove_without_id(params).await.unwrap(), json!({ "ended": "alan" }));
     let error = app.service("todos").remove_without_id(Params::internal()).await.unwrap_err();
     assert_eq!(error.status(), StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[test]
+#[should_panic(expected = "`remove` without an id is registered twice")]
+fn endpoint_remove_without_id_is_registered_once() {
+    App::builder().endpoint("drafts", (), |e| {
+        e.remove_without_id(|_: Arc<()>, _params| async move { Ok(1) })
+            .remove_without_id(|_: Arc<()>, _params| async move { Ok(2) })
+    });
 }
 
 #[tokio::test]

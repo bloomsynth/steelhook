@@ -123,9 +123,16 @@ services at the same path panics when the app is built.
 it implements `remove_without_id`; otherwise it is a `405`, so a request that
 lost its id can't reach a method written for one record. Use it for a call that
 has no record to name, such as logging out the caller, or for removing several
-records at once when the service decides which (apply `params.scope()` there
-too). Hooks run as for any `remove`, with `ctx.id` set to `None`, so hooks
-registered for `remove` guard both forms.
+records at once when the service decides which. Hooks run as for any
+`remove`, with `ctx.id` set to `None`, so hooks registered for `remove` guard
+both forms.
+
+When it removes several records, apply `params.scope()` and don't use
+`params.query` as it comes: the query string is parsed but not checked
+against a spec. Ignore it, or read it with `params.list_query(&spec)` so a
+client can only narrow what is removed. Which form runs is decided by `ctx.id`
+when the method is called, so a hook that clears the id turns a one-record
+`remove` into this one.
 
 ```rust
 use std::sync::Mutex;

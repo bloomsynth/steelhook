@@ -130,8 +130,8 @@ makes fields selectable needs an item type whose fields are optional, or
 ## Lookups by id
 
 `get`, `patch` and `remove` take an id, not a list query, so the scope doesn't
-reach them by itself (nor `remove_without_id`). `scope_filter(params.scope(), doc! { "_id": id })`
-joins the scope and a filter the server wrote. A caller restricted to its own
+reach them by itself, nor `remove_without_id`.
+`scope_filter(params.scope(), doc! { "_id": id })` joins the scope and a filter the server wrote. A caller restricted to its own
 records then gets a `404` for anyone else's.
 
 ## Errors
