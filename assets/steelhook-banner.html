@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<!--
+  The source of the README banner: steelhook-banner.png (light) and steelhook-banner-dark.png (dark),
+  1280x400 drawn at 2x. The README picks one with <picture> and the reader's GitHub theme. The right
+  side is the order hooks run in for one call, from docs/hooks.md ("Order"): change it there first.
+
+  Render each theme with a headless Chrome or Edge, from this folder. The window is larger than the
+  banner because headless Chrome's viewport is smaller than its window; crop the top-left 2560x800 after:
+
+    chrome --headless=new --hide-scrollbars --force-device-scale-factor=2 --window-size=1320,520
+      --default-background-color=00000000 --virtual-time-budget=5000
+      --screenshot=banner-tall.png "steelhook-banner.html"          (and "steelhook-banner.html#dark")
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SteelHook banner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400&family=Poppins:wght@500&display=block" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1280px; height: 400px; overflow: hidden; background: transparent; }
+
+  :root {
+    --bg: #f8fafc; --line: rgb(15 23 42 / 0.08); --text: #0f172a; --muted: #475569;
+    --ring: rgb(100 116 139 / 0.45); --ring-error: rgb(100 116 139 / 0.7); --chip: #eef2f6; --ember: #c2410c;
+  }
+  .dark {
+    --bg: #0b1220; --line: rgb(241 245 249 / 0.1); --text: #f1f5f9; --muted: #cbd5e1;
+    --ring: rgb(148 163 184 / 0.4); --ring-error: rgb(148 163 184 / 0.6); --chip: #1e293b; --ember: #f97316;
+  }
+
+  .banner {
+    width: 1280px; height: 400px;
+    display: grid; grid-template-columns: 1fr 600px; align-items: center; gap: 56px;
+    padding: 0 64px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    color: var(--text);
+    font-family: Poppins, sans-serif;
+  }
+  .logo { height: 64px; display: block; }
+  .logo-dark, .dark .logo-light { display: none; }
+  .dark .logo-dark { display: block; }
+  p { margin-top: 28px; font-size: 30px; line-height: 1.35; font-weight: 500; letter-spacing: -0.01em; color: var(--muted); }
+
+  /* The order hooks run in: rings around the method, error rings dashed */
+  .ring { border: 1.5px solid var(--ring); border-radius: 6px; padding: 10px 12px 12px; }
+  .ring.error { border-style: dashed; border-color: var(--ring-error); }
+  .ring > span { display: block; margin-bottom: 8px; font: 14px/1 'JetBrains Mono', monospace; color: var(--muted); }
+  .core { display: flex; align-items: center; gap: 10px; font: 15px/1 'JetBrains Mono', monospace; }
+  .core b { flex: 1; text-align: center; font-weight: 400; padding: 12px 8px; border-radius: 4px; background: var(--chip); border: 1px solid var(--line); }
+  .core .method { color: var(--ember); background: transparent; border: 1.5px solid var(--ember); }
+  .core i { font: 20px/1 'JetBrains Mono', monospace; font-style: normal; color: var(--muted); }
+</style>
+</head>
+<body>
+  <div class="banner">
+    <div>
+      <img class="logo logo-light" src="steelhook-logo.svg" alt="SteelHook">
+      <img class="logo logo-dark" src="steelhook-logo-dark.svg" alt="SteelHook">
+      <p>A backend framework for Rust,<br>built from services and hooks</p>
+    </div>
+    <div class="ring error"><span>app error hooks</span>
+      <div class="ring"><span>app around hooks</span>
+        <div class="ring error"><span>service error hooks</span>
+          <div class="ring"><span>service around hooks</span>
+            <div class="core"><b>before hooks</b><i>→</i><b class="method">method</b><i>→</i><b>after hooks</b></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>if (location.hash === '#dark') document.body.classList.add('dark');</script>
+</body>
+</html>
