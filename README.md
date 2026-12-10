@@ -7,12 +7,12 @@
   </a>
 </p>
 
-<p align="center"><strong>A backend framework for Rust, built from services and hooks.</strong></p>
+<p align="center"><strong>A backend framework for Rust, built from services and hooks</strong></p>
 
 <p align="center">
   <a href="https://github.com/bloomsynth/steelhook/actions/workflows/ci.yml"><img src="https://github.com/bloomsynth/steelhook/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
-  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue" alt="License: MIT OR Apache-2.0"></a>
-  <a href="#status"><img src="https://img.shields.io/badge/rust-1.88%2B-orange" alt="Rust 1.88 or later"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-475569" alt="License: MIT OR Apache-2.0"></a>
+  <a href="#status"><img src="https://img.shields.io/badge/rust-1.88%2B-475569" alt="Rust 1.88 or later"></a>
 </p>
 
 <p align="center">
