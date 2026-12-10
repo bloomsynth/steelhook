@@ -7,20 +7,21 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/bloomsynth/steelhook"
+homepage = "https://bloomsynth.com/steelhook/"
 
 [workspace.dependencies]
-steelhook = { path = "crates/steelhook", version = "0.1.0" }
+steelhook = { path = "crates/steelhook", version = "0.1.0", default-features = false }
 steelhook-mongodb = { path = "crates/steelhook-mongodb", version = "0.1.0" }
 steelhook-auth = { path = "crates/steelhook-auth", version = "0.1.0" }
 
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "json"] }
-bson = { version = "2.15", features = ["chrono-0_4"] }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+bson = "2.15"
 futures = "0.3"
 http = "1"
 http-body-util = "0.1"
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
-mongodb = "3.3"
+mongodb = "3.7"
 percent-encoding = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

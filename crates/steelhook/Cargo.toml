@@ -1,6 +1,6 @@
 [package]
 name = "steelhook"
-description = "Services, hooks and a REST transport for axum"
+description = "A backend framework: write a service, add hooks, get a REST API on axum"
 keywords = ["axum", "web", "framework", "hooks", "rest"]
 categories = ["web-programming::http-server"]
 readme = "../../README.md"
@@ -8,20 +8,34 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[features]
+default = ["rest"]
+# The REST transport on axum (`rest` module) and the test client (`testing`).
+rest = ["dep:axum", "dep:tower"]
 
 [dependencies]
-axum.workspace = true
-chrono.workspace = true
+axum = { workspace = true, optional = true }
 futures.workspace = true
 http.workspace = true
 percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tower.workspace = true
+tower = { workspace = true, optional = true }
 tracing.workspace = true
 
 [dev-dependencies]
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
+
+[[test]]
+name = "app"
+required-features = ["rest"]
+
+[[test]]
+name = "logging"
+required-features = ["rest"]
 
 [lints]
 workspace = true

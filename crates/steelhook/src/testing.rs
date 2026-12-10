@@ -9,10 +9,21 @@ use tower::ServiceExt;
 
 /// Sends requests to a router without a network.
 ///
-/// ```ignore
+/// ```
+/// use std::sync::Arc;
+///
+/// use steelhook::App;
+/// use steelhook::testing::TestClient;
+///
+/// # tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+/// let app = App::builder()
+///     .endpoint("numbers", vec![1, 2, 3], |e| e.find(|n: Arc<Vec<i32>>, _params| async move { Ok(n.to_vec()) }))
+///     .build();
 /// let client = TestClient::new(app.router());
-/// let res = client.get("/todos?$limit=2").send().await;
+/// let res = client.get("/numbers").send().await;
 /// assert_eq!(res.status, 200);
+/// assert_eq!(res.body, serde_json::json!([1, 2, 3]));
+/// # });
 /// ```
 #[derive(Clone, Debug)]
 pub struct TestClient {

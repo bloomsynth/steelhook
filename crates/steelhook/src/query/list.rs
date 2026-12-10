@@ -1,12 +1,13 @@
-use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 
 use crate::error::{Error, Result};
+use crate::timestamp::Timestamp;
 
 /// The type of a field a list query may use. URL values arrive as strings and
 /// are converted to this type, so a query can't compare a number field with a
 /// string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FieldType {
     String,
     Integer,
@@ -15,20 +16,55 @@ pub enum FieldType {
     /// A record id. Kept as a string here; the database helpers convert it
     /// (for MongoDB, to an `ObjectId`).
     Id,
-    /// An RFC 3339 date-time or milliseconds since the Unix epoch.
+    /// An RFC 3339 date-time with any offset, or milliseconds since the Unix
+    /// epoch, read as a [`Timestamp`]. In a URL the `+` of an offset must be
+    /// sent as `%2B`: a bare `+` is a space in a query string, and the value
+    /// is then refused with `400`.
     DateTime,
+}
+
+/// What one field may be used for.
+#[derive(Clone, Debug)]
+struct Grant {
+    name: String,
+    /// The type, for fields that may be filtered on.
+    filter: Option<FieldType>,
+    sort: bool,
+    select: bool,
 }
 
 /// What a service lets clients filter, sort and select on, and its page sizes.
 ///
-/// Anything not declared here is refused with `400 Bad Request`.
+/// Anything not declared here is refused with `400 Bad Request`. Each use is
+/// granted on its own: [`QuerySpec::field`] for filtering and sorting,
+/// [`QuerySpec::filterable`] and [`QuerySpec::sortable`] for one of them, and
+/// [`QuerySpec::selectable`] for `$select`.
+///
+/// Build a spec once, in the service's constructor or a `LazyLock`, not on
+/// every request:
+///
+/// ```
+/// use std::sync::LazyLock;
+/// use steelhook::{FieldType, QuerySpec};
+///
+/// static SPEC: LazyLock<QuerySpec> = LazyLock::new(|| {
+///     QuerySpec::new()
+///         .field("createdAt", FieldType::DateTime)
+///         .filterable("ownerId", FieldType::Id)
+///         .sortable("title")
+///         .selectable(["title", "createdAt"])
+///         .max_limit(50)
+/// });
+/// ```
 #[derive(Clone, Debug)]
 pub struct QuerySpec {
-    fields: Vec<(String, FieldType)>,
+    fields: Vec<Grant>,
     extras: Vec<String>,
     default_limit: u64,
     max_limit: u64,
+    max_skip: u64,
     max_nesting: usize,
+    count_total: bool,
 }
 
 impl Default for QuerySpec {
@@ -38,15 +74,46 @@ impl Default for QuerySpec {
 }
 
 impl QuerySpec {
-    /// No fields, pages of 10, at most 50.
+    /// No fields, pages of 10, at most 50, `$skip` up to 10 000, totals
+    /// counted.
     pub fn new() -> Self {
-        Self { fields: Vec::new(), extras: Vec::new(), default_limit: 10, max_limit: 50, max_nesting: 3 }
+        Self {
+            fields: Vec::new(),
+            extras: Vec::new(),
+            default_limit: 10,
+            max_limit: 50,
+            max_skip: 10_000,
+            max_nesting: 3,
+            count_total: true,
+        }
     }
 
-    /// A field clients may filter, sort and select on. Dotted paths such as
+    /// A field clients may filter and sort on. Dotted paths such as
     /// `profile.country` are allowed.
-    pub fn field(mut self, name: impl Into<String>, ty: FieldType) -> Self {
-        self.fields.push((name.into(), ty));
+    pub fn field(self, name: impl Into<String>, ty: FieldType) -> Self {
+        self.grant(name.into(), |g| {
+            g.set_type(ty);
+            g.sort = true;
+        })
+    }
+
+    /// A field clients may filter on but not sort on.
+    pub fn filterable(self, name: impl Into<String>, ty: FieldType) -> Self {
+        self.grant(name.into(), |g| g.set_type(ty))
+    }
+
+    /// A field clients may sort on but not filter on.
+    pub fn sortable(self, name: impl Into<String>) -> Self {
+        self.grant(name.into(), |g| g.sort = true)
+    }
+
+    /// Fields clients may name in `$select`. Without any, `$select` is
+    /// refused: partial results only work with an item type whose fields are
+    /// optional.
+    pub fn selectable<N: Into<String>>(mut self, names: impl IntoIterator<Item = N>) -> Self {
+        for name in names {
+            self = self.grant(name.into(), |g| g.select = true);
+        }
         self
     }
 
@@ -69,23 +136,97 @@ impl QuerySpec {
         self
     }
 
+    /// Largest `$skip` (default 10 000). A larger one is refused with `400`
+    /// rather than lowered, which would answer with the wrong page.
+    pub fn max_skip(mut self, skip: u64) -> Self {
+        self.max_skip = skip;
+        self
+    }
+
     /// How deeply `$or` and `$and` may nest.
     pub fn max_nesting(mut self, depth: usize) -> Self {
         self.max_nesting = depth;
         self
     }
 
-    pub fn field_type(&self, name: &str) -> Option<FieldType> {
-        self.fields.iter().find(|(n, _)| n == name).map(|(_, t)| *t)
+    /// Whether list pages carry a total (default `true`). Passed on in
+    /// [`ListQuery::count_total`], so a database helper can skip the count.
+    pub fn count_total(mut self, count: bool) -> Self {
+        self.count_total = count;
+        self
     }
 
-    fn require(&self, name: &str) -> Result<FieldType> {
+    /// The type of a field clients may filter on.
+    pub fn field_type(&self, name: &str) -> Option<FieldType> {
+        self.find(name).and_then(|g| g.filter)
+    }
+
+    fn grant(mut self, name: String, f: impl FnOnce(&mut Grant)) -> Self {
+        let index = match self.fields.iter().position(|g| g.name == name) {
+            Some(index) => index,
+            None => {
+                self.fields.push(Grant { name, filter: None, sort: false, select: false });
+                self.fields.len() - 1
+            }
+        };
+        f(&mut self.fields[index]);
+        self
+    }
+
+    fn find(&self, name: &str) -> Option<&Grant> {
+        self.fields.iter().find(|g| g.name == name)
+    }
+
+    fn filter_type(&self, name: &str) -> Result<FieldType> {
         self.field_type(name).ok_or_else(|| Error::bad_request(format!("Field `{name}` can't be used in a query")))
+    }
+
+    fn require_sort(&self, name: &str) -> Result<()> {
+        match self.find(name) {
+            Some(g) if g.sort => Ok(()),
+            _ => Err(Error::bad_request(format!("Field `{name}` can't be used to sort"))),
+        }
+    }
+
+    fn require_select(&self, name: &str) -> Result<()> {
+        match self.find(name) {
+            Some(g) if g.select => Ok(()),
+            _ => Err(Error::bad_request(format!("Field `{name}` can't be selected"))),
+        }
+    }
+}
+
+impl Grant {
+    fn set_type(&mut self, ty: FieldType) {
+        assert!(self.filter.is_none_or(|t| t == ty), "query field `{}` is declared with two types", self.name);
+        self.filter = Some(ty);
     }
 }
 
 /// A comparison operator.
+///
+/// More may be added, so a `match` on it needs a wildcard arm. Code that turns
+/// filters into database queries should refuse an operator it doesn't know,
+/// never skip it.
+///
+/// ```compile_fail
+/// use steelhook::Op;
+///
+/// fn name(op: Op) -> &'static str {
+///     match op {
+///         Op::Eq => "eq",
+///         Op::Ne => "ne",
+///         Op::Lt => "lt",
+///         Op::Lte => "lte",
+///         Op::Gt => "gt",
+///         Op::Gte => "gte",
+///         Op::In => "in",
+///         Op::Nin => "nin",
+///     }
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Op {
     Eq,
     Ne,
@@ -114,6 +255,7 @@ impl Op {
 
 /// A typed value from a query.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum QueryValue {
     Null,
     Bool(bool),
@@ -121,13 +263,14 @@ pub enum QueryValue {
     Float(f64),
     String(String),
     Id(String),
-    DateTime(DateTime<Utc>),
+    DateTime(Timestamp),
     /// The values of `$in` and `$nin`.
     List(Vec<QueryValue>),
 }
 
 /// A filter tree. The top level of a query is an `And`.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Filter {
     And(Vec<Filter>),
     Or(Vec<Filter>),
@@ -148,10 +291,17 @@ pub struct Sort {
     pub descending: bool,
 }
 
-/// A validated list query: filters, sort, page and selected fields.
+/// A validated list query: filters, sort, page and selected fields, plus the
+/// server's scope.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ListQuery {
+    /// The client's filter.
     pub filter: Filter,
+    /// Server-made restrictions from [`Params::restrict`](crate::Params::restrict),
+    /// ANDed with `filter`. Empty from [`ListQuery::parse`]; filled by
+    /// [`Params::list_query`](crate::Params::list_query).
+    pub scope: Vec<Filter>,
     pub sort: Vec<Sort>,
     /// Page size, never above the spec's maximum. `0` asks for the total only.
     pub limit: u64,
@@ -160,6 +310,8 @@ pub struct ListQuery {
     pub select: Option<Vec<String>>,
     /// The spec's extra parameters, as sent.
     pub extra: Map<String, Value>,
+    /// Whether the page should carry a total; see [`QuerySpec::count_total`].
+    pub count_total: bool,
 }
 
 impl ListQuery {
@@ -177,6 +329,8 @@ impl ListQuery {
         };
         let mut query = ListQuery {
             filter: Filter::And(Vec::new()),
+            scope: Vec::new(),
+            count_total: spec.count_total,
             sort: Vec::new(),
             limit: spec.default_limit.min(spec.max_limit),
             skip: 0,
@@ -187,7 +341,12 @@ impl ListQuery {
         for (key, value) in map {
             match key.as_str() {
                 "$limit" => query.limit = parse_count(key, value)?.min(spec.max_limit),
-                "$skip" => query.skip = parse_count(key, value)?,
+                "$skip" => {
+                    query.skip = parse_count(key, value)?;
+                    if query.skip > spec.max_skip {
+                        return Err(Error::bad_request(format!("`$skip` can't be more than {}", spec.max_skip)));
+                    }
+                }
                 "$sort" => query.sort = parse_sort(value, spec)?,
                 "$select" => query.select = Some(parse_select(value, spec)?),
                 _ if spec.extras.iter().any(|e| e == key) => {
@@ -198,6 +357,17 @@ impl ListQuery {
         }
         query.filter = Filter::And(conditions);
         Ok(query)
+    }
+
+    /// The scope and the client's filter together: what a service that
+    /// filters by itself (without a database helper) must match.
+    pub fn scoped_filter(&self) -> Filter {
+        if self.scope.is_empty() {
+            return self.filter.clone();
+        }
+        let mut all = self.scope.clone();
+        all.push(self.filter.clone());
+        Filter::And(all)
     }
 }
 
@@ -218,7 +388,7 @@ fn parse_entry(key: &str, value: &Value, spec: &QuerySpec, depth: usize) -> Resu
         }
         _ if key.starts_with('$') => Err(Error::bad_request(format!("Invalid query parameter `{key}`"))),
         field => {
-            let ty = spec.require(field)?;
+            let ty = spec.filter_type(field)?;
             match value {
                 Value::Object(ops) => ops
                     .iter()
@@ -259,11 +429,22 @@ fn parse_branch(branch: &Value, spec: &QuerySpec, depth: usize) -> Result<Filter
     })
 }
 
-/// A list sent as an array, as an object with index keys, or as one value.
+/// A list sent as an array, as an object with index keys (in index order), or
+/// as one value.
 fn as_list(value: &Value) -> Vec<&Value> {
     match value {
         Value::Array(items) => items.iter().collect(),
-        Value::Object(map) if map.keys().all(|k| k.parse::<usize>().is_ok()) => map.values().collect(),
+        Value::Object(map) => {
+            let indexed: Option<Vec<(usize, &Value)>> =
+                map.iter().map(|(k, v)| k.parse::<usize>().ok().map(|i| (i, v))).collect();
+            match indexed {
+                Some(mut items) => {
+                    items.sort_by_key(|(i, _)| *i);
+                    items.into_iter().map(|(_, v)| v).collect()
+                }
+                None => vec![value],
+            }
+        }
         other => vec![other],
     }
 }
@@ -283,7 +464,7 @@ fn parse_sort(value: &Value, spec: &QuerySpec) -> Result<Vec<Sort>> {
     };
     map.iter()
         .map(|(field, direction)| {
-            spec.require(field)?;
+            spec.require_sort(field)?;
             let descending = match direction {
                 Value::Number(n) if n.as_i64() == Some(1) => false,
                 Value::Number(n) if n.as_i64() == Some(-1) => true,
@@ -301,7 +482,7 @@ fn parse_select(value: &Value, spec: &QuerySpec) -> Result<Vec<String>> {
         .into_iter()
         .map(|v| {
             let field = v.as_str().ok_or_else(|| Error::bad_request("`$select` takes field names"))?;
-            spec.require(field)?;
+            spec.require_select(field)?;
             Ok(field.to_owned())
         })
         .collect()
@@ -340,15 +521,15 @@ fn coerce(field: &str, ty: FieldType, value: &Value) -> Result<QueryValue> {
             "false" | "0" => QueryValue::Bool(false),
             _ => return Err(invalid()),
         },
-        (FieldType::DateTime, Value::String(s)) => match DateTime::parse_from_rfc3339(s) {
-            Ok(dt) => QueryValue::DateTime(dt.with_timezone(&Utc)),
-            Err(_) => {
+        (FieldType::DateTime, Value::String(s)) => match Timestamp::parse_rfc3339(s) {
+            Some(t) => QueryValue::DateTime(t),
+            None => {
                 let ms: i64 = s.trim().parse().map_err(|_| invalid())?;
-                QueryValue::DateTime(DateTime::from_timestamp_millis(ms).ok_or_else(invalid)?)
+                QueryValue::DateTime(Timestamp::from_millis(ms).ok_or_else(invalid)?)
             }
         },
         (FieldType::DateTime, Value::Number(n)) => {
-            QueryValue::DateTime(DateTime::from_timestamp_millis(n.as_i64().ok_or_else(invalid)?).ok_or_else(invalid)?)
+            QueryValue::DateTime(Timestamp::from_millis(n.as_i64().ok_or_else(invalid)?).ok_or_else(invalid)?)
         }
         _ => return Err(invalid()),
     })
@@ -368,6 +549,7 @@ mod tests {
             .field("active", FieldType::Boolean)
             .field("userId", FieldType::Id)
             .field("createdAt", FieldType::DateTime)
+            .selectable(["status"])
             .extra("search")
             .max_limit(50)
     }
@@ -429,7 +611,7 @@ mod tests {
         .unwrap();
         let Filter::And(items) = &q.filter else { panic!() };
         assert!(
-            matches!(&items[0], Filter::Condition { op: Op::Gt, value: QueryValue::DateTime(d), .. } if d.to_rfc3339() == "2026-12-01T00:00:00+00:00")
+            matches!(&items[0], Filter::Condition { op: Op::Gt, value: QueryValue::DateTime(d), .. } if d.to_rfc3339() == "2026-12-01T00:00:00.000Z")
         );
         assert!(matches!(&items[1], Filter::Condition { op: Op::Lt, value: QueryValue::DateTime(_), .. }));
         assert_eq!(items[2], cond("age", Op::Eq, QueryValue::Null));
@@ -450,6 +632,116 @@ mod tests {
             ])])
         );
         assert_eq!(q.extra.get("search"), Some(&json!("milk")));
+    }
+
+    #[test]
+    fn index_keyed_objects_are_lists_in_index_order() {
+        let q = ListQuery::parse(
+            &json!({ "$or": { "1": { "status": "open" }, "0": { "age": 1 } }, "age": { "$in": { "1": 5, "0": 4 } } }),
+            &spec(),
+        )
+        .unwrap();
+        assert_eq!(
+            q.filter,
+            Filter::And(vec![
+                Filter::Or(vec![
+                    cond("age", Op::Eq, QueryValue::Int(1)),
+                    cond("status", Op::Eq, QueryValue::String("open".into())),
+                ]),
+                cond("age", Op::In, QueryValue::List(vec![QueryValue::Int(4), QueryValue::Int(5)])),
+            ])
+        );
+    }
+
+    #[test]
+    fn url_or_branches_follow_their_indexes() {
+        let q = url("$or[1][status]=open&$or[0][age]=1").unwrap();
+        assert_eq!(
+            q.filter,
+            Filter::And(vec![Filter::Or(vec![
+                cond("age", Op::Eq, QueryValue::Int(1)),
+                cond("status", Op::Eq, QueryValue::String("open".into())),
+            ])])
+        );
+    }
+
+    #[test]
+    fn grants_are_separate() {
+        let spec = QuerySpec::new()
+            .field("both", FieldType::Integer)
+            .filterable("filterOnly", FieldType::Integer)
+            .sortable("sortOnly")
+            .selectable(["both", "pick"]);
+        let parse = |raw: &str| ListQuery::parse(&parse_query_string(raw).unwrap(), &spec);
+        for ok in ["both=1&$sort[both]=1", "filterOnly[$gt]=2", "$sort[sortOnly]=-1", "$select[]=both&$select[]=pick"] {
+            assert!(parse(ok).is_ok(), "{ok}");
+        }
+        for (bad, message) in [
+            ("sortOnly=1", "Field `sortOnly` can't be used in a query"),
+            ("$or[0][sortOnly]=1", "Field `sortOnly` can't be used in a query"),
+            ("$sort[filterOnly]=1", "Field `filterOnly` can't be used to sort"),
+            ("$sort[pick]=1", "Field `pick` can't be used to sort"),
+            ("pick=1", "Field `pick` can't be used in a query"),
+            ("$select[]=filterOnly", "Field `filterOnly` can't be selected"),
+            ("$select[]=sortOnly", "Field `sortOnly` can't be selected"),
+        ] {
+            let err = parse(bad).expect_err(bad);
+            assert_eq!((err.status().as_u16(), err.message()), (400, message), "{bad}");
+        }
+        assert_eq!(spec.field_type("filterOnly"), Some(FieldType::Integer));
+        assert_eq!(spec.field_type("sortOnly"), None);
+
+        let no_select = QuerySpec::new().field("a", FieldType::String);
+        assert!(
+            ListQuery::parse(&json!({ "$select": ["a"] }), &no_select).is_err(),
+            "nothing is selectable by default"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "declared with two types")]
+    fn a_field_has_one_type() {
+        let _ = QuerySpec::new().field("a", FieldType::String).filterable("a", FieldType::Integer);
+    }
+
+    #[test]
+    fn skip_is_capped_and_total_is_optional() {
+        assert_eq!(url("$skip=10000").unwrap().skip, 10_000);
+        let err = url("$skip=10001").unwrap_err();
+        assert_eq!((err.status().as_u16(), err.message()), (400, "`$skip` can't be more than 10000"));
+        assert_eq!(url("$skip=18446744073709551615").unwrap_err().status(), 400);
+        let spec = QuerySpec::new().max_skip(5).count_total(false);
+        assert!(ListQuery::parse(&json!({ "$skip": 6 }), &spec).is_err());
+        let q = ListQuery::parse(&json!({ "$skip": 5 }), &spec).unwrap();
+        assert_eq!((q.skip, q.count_total), (5, false));
+        assert!(url("").unwrap().count_total);
+    }
+
+    #[test]
+    fn date_values() {
+        let date = |raw: &str| ListQuery::parse(&json!({ "createdAt": raw }), &spec());
+        let millis = |raw: &str| match date(raw).unwrap().filter {
+            Filter::And(items) => match &items[0] {
+                Filter::Condition { value: QueryValue::DateTime(t), .. } => t.as_millis(),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(millis("2026-12-09T12:51:37.250+01:00"), 1_796_817_097_250);
+        assert_eq!(millis("2024-02-29T23:00:00-01:00"), 1_709_251_200_000);
+        assert_eq!(millis("1796817097250"), 1_796_817_097_250);
+        assert_eq!(millis("-1"), -1);
+        let number = ListQuery::parse(&json!({ "createdAt": 1_796_817_097_250_i64 }), &spec()).unwrap();
+        assert_eq!(number, ListQuery::parse(&json!({ "createdAt": "1796817097250" }), &spec()).unwrap());
+        for bad in ["2023-02-29T00:00:00Z", "2026-12-09T11:51:37", "2026-12-09", "99999999999999999", "1.5", "soon"] {
+            assert_eq!(date(bad).expect_err(bad).status(), 400, "{bad}");
+        }
+        assert!(ListQuery::parse(&json!({ "createdAt": 1e300 }), &spec()).is_err());
+
+        // In a URL a bare `+` is a space, so an offset needs `%2B`.
+        assert_eq!(url("createdAt=2026-12-09T12:51:37%2B01:00").unwrap(), url("createdAt=1796817097000").unwrap());
+        assert_eq!(url("createdAt=2026-12-09T12:51:37+01:00").unwrap_err().status(), 400);
+        assert!(ListQuery::parse(&json!({ "createdAt": i64::MAX }), &spec()).is_err());
     }
 
     #[test]

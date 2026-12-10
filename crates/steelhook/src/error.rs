@@ -63,6 +63,8 @@ kinds! {
     length_required => LENGTH_REQUIRED, "LengthRequired";
     /// 413
     payload_too_large => PAYLOAD_TOO_LARGE, "PayloadTooLarge";
+    /// 415: the request body has a content type the server doesn't read.
+    unsupported_media_type => UNSUPPORTED_MEDIA_TYPE, "UnsupportedMediaType";
     /// 422
     unprocessable => UNPROCESSABLE_ENTITY, "Unprocessable";
     /// 429

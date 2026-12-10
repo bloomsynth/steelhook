@@ -1,0 +1,31 @@
+name: Bug report
+description: Something in SteelHook doesn't work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Code that shows it
+      description: The smallest service, hook or request that reproduces the problem.
+      render: rust
+  - type: input
+    id: version
+    attributes:
+      label: SteelHook version or commit
+    validations:
+      required: true
+  - type: input
+    id: rust
+    attributes:
+      label: Rust version
+      description: The output of `rustc --version`.
+  - type: markdown
+    attributes:
+      value: Please don't report security problems here. See SECURITY.md in the repository.
