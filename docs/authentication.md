@@ -161,8 +161,8 @@ A refused token is a `401` with a plain message such as `Token expired`.
 - `POST /authentication` with `{"strategy": "...", ...}` logs in. A JWT login
   answers with the same token. Other strategies get a new token for their
   entity.
-- `DELETE /authentication/<id>` logs out the token in the `Authorization`
-  header. The id in the path is ignored.
+- `DELETE /authentication` logs out the token in the `Authorization` header.
+  `DELETE /authentication/<id>` does the same and ignores the id.
 
 Both answer with
 `{ "accessToken", "authentication": { "strategy", "accessToken", "payload" }, "user" }`;

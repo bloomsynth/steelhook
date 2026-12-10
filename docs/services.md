@@ -11,6 +11,7 @@ and every call to it runs through its [hooks](hooks.md).
 | `create` | A new record | `POST /todos` |
 | `patch` | Changes to one record | `PATCH /todos/:id` |
 | `remove` | Removes one record | `DELETE /todos/:id` |
+| `remove` without an id | Opt-in, see [below](#removing-without-an-id) | `DELETE /todos` |
 | custom | Anything else | `POST /todos/<name>` |
 
 ## The `Service` trait
@@ -115,6 +116,68 @@ is `None`. [Queries](queries.md) explains the `QuerySpec` and the scope.
 
 A service is mounted at a path such as `todos` or `admin/users`. Mounting two
 services at the same path panics when the app is built.
+
+## Removing without an id
+
+`DELETE /todos` is a `remove` call without an id. A service answers it only if
+it implements `remove_without_id`; otherwise it is a `405`, so a request that
+lost its id can't reach a method written for one record. Use it for a call that
+has no record to name, such as logging out the caller, or for removing several
+records at once when the service decides which. Hooks run as for any
+`remove`, with `ctx.id` set to `None`, so hooks registered for `remove` guard
+both forms.
+
+When it removes several records, apply `params.scope()` and don't use
+`params.query` as it comes: the query string is parsed but not checked
+against a spec. Ignore it, or read it with `params.list_query(&spec)` so a
+client can only narrow what is removed. Which form runs is decided by `ctx.id`
+when the method is called, so a hook that clears the id turns a one-record
+`remove` into this one.
+
+```rust
+use std::sync::Mutex;
+
+use serde_json::{Value, json};
+use steelhook::{App, Error, Params, Result, Service};
+
+/// Signed-in devices by user, as `(user, device)`.
+struct Devices(Mutex<Vec<(String, String)>>);
+
+impl Service for Devices {
+    type Id = String;
+    type Item = Value;
+    type Create = Value;
+    type Patch = Value;
+
+    /// `DELETE /devices/<device>`: sign out one device.
+    async fn remove(&self, id: String, _params: &Params) -> Result<Value> {
+        let mut devices = self.0.lock().unwrap();
+        let before = devices.len();
+        devices.retain(|(_, device)| *device != id);
+        if devices.len() == before {
+            return Err(Error::not_found("No such device"));
+        }
+        Ok(json!({ "removed": 1 }))
+    }
+
+    /// `DELETE /devices`: sign out every device of the caller.
+    async fn remove_without_id(&self, params: &Params) -> Result<Value> {
+        let user = params.header("x-user").ok_or_else(|| Error::not_authenticated("Not authenticated"))?;
+        let mut devices = self.0.lock().unwrap();
+        let before = devices.len();
+        devices.retain(|(owner, _)| owner != user);
+        Ok(json!({ "removed": before - devices.len() }))
+    }
+}
+
+let devices = Devices(Mutex::new(vec![("ada".into(), "phone".into()), ("ada".into(), "laptop".into())]));
+let app = App::builder().service("devices", devices).build();
+let _router = app.router();
+```
+
+From server code it is `app.service("devices").remove_without_id(params)`, or
+the same method on a typed handle. An endpoint registers it with
+`.remove_without_id(|state, params| ...)`, apart from `.remove`.
 
 ## Custom methods
 

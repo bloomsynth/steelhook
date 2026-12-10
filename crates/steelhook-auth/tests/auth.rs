@@ -279,11 +279,14 @@ async fn login_and_logout() {
     }
     assert_eq!(entity_calls.load(Ordering::SeqCst), calls, "no entity for a refused token");
 
-    let res = client.delete("/authentication/ignored").header("authorization", format!("bearer {token}")).send().await;
-    assert_eq!((res.status, res.body["accessToken"].clone()), (StatusCode::OK, json!(token)));
-    assert_eq!(res.body["authentication"]["payload"]["sub"], USER);
+    for uri in ["/authentication", "/authentication/ignored"] {
+        let res = client.delete(uri).header("authorization", format!("bearer {token}")).send().await;
+        assert_eq!((res.status, res.body["accessToken"].clone()), (StatusCode::OK, json!(token)), "{uri}");
+        assert_eq!(res.body["authentication"]["payload"]["sub"], USER);
+    }
 
     for res in [
+        client.delete("/authentication").send().await,
         client.delete("/authentication/null").send().await,
         client.delete(&format!("/authentication/{token}")).send().await,
         client.delete("/authentication/x").header("authorization", format!("JWT {token}")).send().await,
@@ -317,7 +320,7 @@ async fn logout_revokes_tokens() {
     let bearer = |token: &str| format!("Bearer {token}");
 
     assert_eq!(whoami(&client, &[("authorization", &bearer(&first))]).await.0, StatusCode::OK);
-    let res = client.delete("/authentication/x").header("authorization", bearer(&first)).send().await;
+    let res = client.delete("/authentication").header("authorization", bearer(&first)).send().await;
     assert_eq!(res.status, StatusCode::OK);
 
     let (status, body) = whoami(&client, &[("authorization", &bearer(&first))]).await;
@@ -332,7 +335,7 @@ async fn logout_revokes_tokens() {
     let mut params = Params::internal();
     params.insert(Authenticate(Map::from_iter([("accessToken".into(), json!(second.clone()))])));
     let app = app(&auth);
-    app.service("authentication").remove("x", params).await.unwrap();
+    app.service("authentication").remove_without_id(params).await.unwrap();
     assert_eq!(whoami(&client, &[("authorization", &bearer(&second))]).await.0, StatusCode::UNAUTHORIZED);
 
     // A server-made request wins over the header on external params too, as in the hook.

@@ -12,7 +12,7 @@ use crate::error::Result;
 use crate::hooks::{HookContext, Hooks, Target};
 use crate::method::Method;
 use crate::params::Params;
-use crate::service::{custom_method, not_offered, parse_id, to_json};
+use crate::service::{custom_method, no_remove_without_id, not_offered, parse_id, to_json};
 
 /// The methods and hooks of an endpoint: a service that isn't bound to the
 /// [`Service`](crate::Service) trait's shapes. Each standard method is a
@@ -55,6 +55,7 @@ use crate::service::{custom_method, not_offered, parse_id, to_json};
 pub struct EndpointConfig<S> {
     state: Arc<S>,
     standard: HashMap<Method, Arc<dyn Target>>,
+    remove_without_id: Option<Arc<dyn Target>>,
     pub(crate) methods: HashMap<String, Arc<dyn Target>>,
     pub(crate) hooks: Hooks,
 }
@@ -63,6 +64,7 @@ impl<S> std::fmt::Debug for EndpointConfig<S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EndpointConfig")
             .field("standard", &self.standard.keys().collect::<Vec<_>>())
+            .field("remove_without_id", &self.remove_without_id.is_some())
             .field("methods", &self.methods.keys().collect::<Vec<_>>())
             .finish()
     }
@@ -70,11 +72,11 @@ impl<S> std::fmt::Debug for EndpointConfig<S> {
 
 impl<S: Send + Sync + 'static> EndpointConfig<S> {
     pub(crate) fn new(state: Arc<S>) -> Self {
-        Self { state, standard: HashMap::new(), methods: HashMap::new(), hooks: Hooks::new() }
+        Self { state, standard: HashMap::new(), remove_without_id: None, methods: HashMap::new(), hooks: Hooks::new() }
     }
 
     pub(crate) fn into_target(self) -> Arc<dyn Target> {
-        Arc::new(EndpointTarget(self.standard))
+        Arc::new(EndpointTarget { standard: self.standard, remove_without_id: self.remove_without_id })
     }
 
     /// `find`: `GET /<path>`.
@@ -148,6 +150,40 @@ impl<S: Send + Sync + 'static> EndpointConfig<S> {
         })
     }
 
+    /// `remove` without an id: `DELETE /<path>`. Without it, that request
+    /// answers `405`, also when [`EndpointConfig::remove`] is registered.
+    ///
+    /// ```
+    /// use std::sync::{Arc, Mutex};
+    ///
+    /// use steelhook::App;
+    ///
+    /// let app = App::builder()
+    ///     .endpoint("drafts", Mutex::new(vec!["a".to_owned()]), |e| {
+    ///         e.remove_without_id(|drafts: Arc<Mutex<Vec<String>>>, _params| async move {
+    ///             let removed = std::mem::take(&mut *drafts.lock().unwrap());
+    ///             Ok(removed)
+    ///         })
+    ///     })
+    ///     .build();
+    /// # let _ = app;
+    /// ```
+    pub fn remove_without_id<F, Fut, R>(mut self, f: F) -> Self
+    where
+        F: Fn(Arc<S>, Params) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<R>> + Send + 'static,
+        R: Serialize + Send + 'static,
+    {
+        assert!(self.remove_without_id.is_none(), "`remove` without an id is registered twice");
+        let call = move |state, ctx: &HookContext| -> BoxFuture<'static, Result<serde_json::Value>> {
+            let fut = f(state, ctx.params.clone());
+            Box::pin(async move { to_json(fut.await?) })
+        };
+        self.remove_without_id =
+            Some(Arc::new(StandardTarget { state: self.state.clone(), call, _state: PhantomData }));
+        self
+    }
+
     /// A custom method, as [`ServiceConfig::method`](crate::ServiceConfig::method).
     pub fn method<F, Fut, D, R>(mut self, name: &str, f: F) -> Self
     where
@@ -197,11 +233,20 @@ where
     }
 }
 
-struct EndpointTarget(HashMap<Method, Arc<dyn Target>>);
+struct EndpointTarget {
+    standard: HashMap<Method, Arc<dyn Target>>,
+    remove_without_id: Option<Arc<dyn Target>>,
+}
 
 impl Target for EndpointTarget {
     fn call<'a>(&'a self, ctx: &'a mut HookContext) -> BoxFuture<'a, Result<()>> {
-        match self.0.get(ctx.method()).cloned() {
+        if *ctx.method() == Method::Remove && ctx.id.is_none() {
+            return match self.remove_without_id.clone() {
+                Some(target) => Box::pin(async move { target.call(ctx).await }),
+                None => Box::pin(async move { Err(no_remove_without_id()) }),
+            };
+        }
+        match self.standard.get(ctx.method()).cloned() {
             Some(target) => Box::pin(async move { target.call(ctx).await }),
             None => Box::pin(async move { Err(not_offered(ctx.method())) }),
         }

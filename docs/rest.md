@@ -12,6 +12,7 @@ router with every service mounted.
 | `POST /todos` | `create` |
 | `POST /todos/<name>` | The custom method `name` |
 | `PATCH /todos/:id` | `patch` |
+| `DELETE /todos` | `remove` without an id, when the service has it ([Services](services.md#removing-without-an-id)) |
 | `DELETE /todos/:id` | `remove` |
 
 What the answers look like:

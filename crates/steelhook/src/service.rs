@@ -42,6 +42,12 @@ impl<T> Page<T> {
 /// A resource with up to five standard methods. Methods left out answer
 /// `405 Method Not Allowed`.
 ///
+/// `remove` has two forms: [`Service::remove`] for one record
+/// (`DELETE /<path>/<id>`) and [`Service::remove_without_id`] for a call
+/// without an id (`DELETE /<path>`), such as logging out the caller. A service
+/// answers the second only when it implements it, so a `DELETE` with a missing
+/// id never reaches a method written for one record.
+///
 /// `Create` and `Patch` are the request bodies, deserialized before the method
 /// runs (a body that doesn't fit is a `400 Bad Request`). `Item` is what the
 /// methods return. Use `serde_json::Value` for a type a service doesn't need.
@@ -85,10 +91,31 @@ pub trait Service: Send + Sync + 'static {
         let _ = (id, params);
         async { Err(not_offered(&Method::Remove)) }
     }
+
+    /// `remove` without an id. What it removes is up to the service: the
+    /// caller's session, or every record within [`Params::scope`], for
+    /// example. Hooks run as for any `remove`, with `ctx.id` set to `None`.
+    ///
+    /// The query string is parsed into `params.query` but not checked
+    /// against any [`QuerySpec`](crate::QuerySpec). Ignore it, or read it with
+    /// [`Params::list_query`] and a spec, so a client can't widen what is
+    /// removed.
+    ///
+    /// Which form runs is decided by `ctx.id` when the method is called, so a
+    /// hook that clears the id of `DELETE /<path>/<id>` turns it into this
+    /// call.
+    fn remove_without_id(&self, params: &Params) -> impl Future<Output = Result<Self::Item>> + Send {
+        let _ = params;
+        async { Err(no_remove_without_id()) }
+    }
 }
 
 pub(crate) fn not_offered(method: &Method) -> Error {
     Error::method_not_allowed(format!("This service has no `{method}` method"))
+}
+
+pub(crate) fn no_remove_without_id() -> Error {
+    Error::method_not_allowed("This service has no `remove` without an id")
 }
 
 pub(crate) fn to_json<T: Serialize>(value: T) -> Result<Value> {
@@ -128,6 +155,7 @@ impl<S: Service> Target for ServiceTarget<S> {
                 Method::Get => to_json(service.get(parse_id(ctx)?, &ctx.params).await?)?,
                 Method::Create => to_json(service.create(ctx.data_as()?, &ctx.params).await?)?,
                 Method::Patch => to_json(service.patch(parse_id(ctx)?, ctx.data_as()?, &ctx.params).await?)?,
+                Method::Remove if ctx.id.is_none() => to_json(service.remove_without_id(&ctx.params).await?)?,
                 Method::Remove => to_json(service.remove(parse_id(ctx)?, &ctx.params).await?)?,
                 Method::Custom(_) => return Err(not_offered(ctx.method())),
             };

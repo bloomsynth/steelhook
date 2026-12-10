@@ -114,7 +114,7 @@ A hook gets the `HookContext` of the call:
 | | |
 |---|---|
 | `ctx.app()`, `ctx.path()`, `ctx.method()` | The app, the service path and the method. Fixed for the call. |
-| `ctx.id` | The id, for `get`, `patch` and `remove` |
+| `ctx.id` | The id, for `get`, `patch` and `remove`; `None` for a `remove` without an id |
 | `ctx.data` | The request body as JSON, for `create`, `patch` and custom methods. `ctx.data_as::<T>()` deserializes it. |
 | `ctx.params` | The query, headers, the caller's scope and typed values added by hooks |
 | `ctx.result` | The result as JSON, once the method ran. `ctx.result_as::<T>()` and `ctx.set_result(&value)` read and write it typed. |
@@ -149,6 +149,16 @@ app error hooks
   service's error hooks see failures of its around, before and after hooks and
   of the method. App error hooks see every failure, including one in an app
   around hook.
+
+## Methods a service doesn't have
+
+A call to a method the service doesn't have runs the hooks like any other and
+fails with a `405` where the method would run. This includes a custom method
+it lacks, `PATCH /todos/1` without `patch`, and `DELETE /todos` on a service
+without `remove_without_id`: an unauthenticated request there gets the
+authentication hook's `401`, not the `405`. Before hooks for `remove` can see
+`ctx.id` set to `None` (from `DELETE /todos`), so check it rather than unwrap
+it.
 
 ## Answering without the method
 
