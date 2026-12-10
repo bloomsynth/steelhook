@@ -75,3 +75,9 @@ pub use jwt::{Claims, Jwt, JwtConfig, MalformedToken, TokenError};
 pub use strategies::{
     ApiKey, ApiKeyStrategy, EntityLoader, JwtStrategy, NoEntity, OAuthProvider, OAuthStrategy, TokenInfo,
 };
+
+/// The authentication guide, so that its code samples are compiled and run
+/// as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/authentication.md")]
+mod guide {}

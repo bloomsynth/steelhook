@@ -36,3 +36,9 @@ pub use transaction::{Transaction, TransactionHook, run_transaction};
 
 pub use bson;
 pub use mongodb;
+
+/// The MongoDB guide, so that its code samples are compiled (and the ones
+/// that need no server run) as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/mongodb.md")]
+mod guide {}
