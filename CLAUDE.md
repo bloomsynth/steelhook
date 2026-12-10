@@ -15,7 +15,7 @@ An open-source Rust framework: services, hooks, custom methods, typed errors, UR
 - `crates/steelhook-mongodb`: `filter_document` (scope, base and client filter under `$and`), `scope_filter` (scope for id lookups), `find_options`, `paginate` (optional totals), `Transaction`/`TransactionHook`/`run_transaction`, `mongo_error` (409 for duplicate keys and write conflicts), `plain_json`
 - `crates/steelhook-auth`: `Jwt` (HS256/384/512, minimum secret lengths, `typ` check, rotation, `TokenError`), strategies (`JwtStrategy`, named `ApiKeyStrategy`, `OAuthStrategy` with an audience check), `Authentication::builder` with `AuthenticateHook`, `AuthenticationService`, `AuthFormat` (header and response wire format) and optional `Revocation`
 - `examples/todos`: runnable example
-- Planned: `steelhook-sql` (sqlx, PostgreSQL and SQLite)
+- `ROADMAP.md`: planned work (`steelhook-sql`) and an "Under consideration" list that is not a commitment
 
 ## Checks
 

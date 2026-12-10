@@ -8,7 +8,8 @@ is a set of services, each with up to five standard methods (`find`, `get`,
 before, after and around them. It doesn't hide your database: services use the
 native driver, and Steelhook only checks what clients may ask for.
 
-Status: early (0.x).
+Status: early (0.x). `ROADMAP.md` in the repository lists what is planned and
+what is under consideration.
 
 ## Crates
 
