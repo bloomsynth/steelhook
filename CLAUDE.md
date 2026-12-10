@@ -17,8 +17,7 @@ An open-source Rust framework: services, hooks, custom methods, typed errors, UR
 - `examples/todos`: runnable example that filters and sorts a list kept in memory
 - `examples/notes`: the app `docs/getting-started.md` builds. A test there fails when a Rust block of that guide is no longer part of its `main.rs`; change the two together
 - `docs/`: the guides, listed in `docs/README.md`. Their Rust samples and the README's run as doctests: the core guides through the `guides` module at the end of `crates/steelhook/src/lib.rs`, `authentication.md` through `steelhook-auth` and `mongodb.md` through `steelhook-mongodb`. Samples are complete programs without hidden `#` lines, because GitHub shows them as written
-- `assets/`: the logo, mark and icon (SVG), and the icon and cover as PNG. The cover is rendered from `steelhook-cover.html` (the command is at its top); change the HTML and render again rather than editing the PNG
-- `ROADMAP.md`: planned work (`steelhook-sql`) and an "Under consideration" list that is not a commitment
+- `assets/`: the logo, mark and icon (SVG), and the icon and cover as PNG. The cover is rendered from `steelhook-cover.html` (the command is at its top); change the HTML and render again rather than editing the PNG. The README banner (`steelhook-banner.png` and `-dark.png`) is rendered the same way from `steelhook-banner.html`- `ROADMAP.md`: planned work (`steelhook-sql`) and an "Under consideration" list that is not a commitment
 
 ## Checks
 

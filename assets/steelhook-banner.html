@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<!--
+  The source of the README banner: steelhook-banner.png (light) and steelhook-banner-dark.png (dark),
+  1280x400 drawn at 2x. The README picks one with <picture> and the reader's GitHub theme. Keep its words
+  in step with the README's alt text for it.
+
+  Render each theme with a headless Chrome or Edge, from this folder. The window is larger than the
+  banner because headless Chrome's viewport is smaller than its window; crop the top-left 2560x800 after:
+
+    chrome --headless=new --hide-scrollbars --force-device-scale-factor=2 --window-size=1320,520
+      --default-background-color=00000000 --virtual-time-budget=5000
+      --screenshot=banner-tall.png "steelhook-banner.html"          (and "steelhook-banner.html#dark")
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SteelHook banner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500&display=block" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 400px; overflow: hidden; background: transparent; }
+
+  :root { --bg: #f8fafc; --line: rgb(15 23 42 / 0.08); --text: #0f172a; --muted: #475569; --ember: #c2410c; }
+  .dark { --bg: #0b1220; --line: rgb(241 245 249 / 0.1); --text: #f1f5f9; --muted: #cbd5e1; --ember: #f97316; }
+
+  .banner {
+    width: 1280px; height: 400px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+    padding: 0 64px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    color: var(--text);
+    font-family: Poppins, sans-serif;
+  }
+  .logo { height: 56px; display: block; }
+  .logo-dark, .dark .logo-light { display: none; }
+  .dark .logo-dark { display: block; }
+  h1 { margin-top: 36px; font-size: 46px; line-height: 1.15; font-weight: 500; letter-spacing: -0.02em; white-space: nowrap; }
+  p { margin-top: 20px; font-size: 22px; line-height: 1.4; font-weight: 400; color: var(--muted); white-space: nowrap; }
+</style>
+</head>
+<body>
+  <div class="banner">
+    <img class="logo logo-light" src="steelhook-logo.svg" alt="SteelHook">
+    <img class="logo logo-dark" src="steelhook-logo-dark.svg" alt="SteelHook">
+    <h1>A Rust backend framework without the lock-in</h1>
+    <p>Write a service and get a REST API on axum, with any database driver and any middleware.</p>
+  </div>
+  <script>if (location.hash === '#dark') document.body.classList.add('dark');</script>
+</body>
+</html>

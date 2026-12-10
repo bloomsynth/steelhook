@@ -1,13 +1,9 @@
 <p align="center">
-  <a href="https://github.com/bloomsynth/steelhook">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/steelhook-logo-dark.svg">
-      <img src="assets/steelhook-logo.svg" alt="SteelHook" width="336">
-    </picture>
-  </a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/steelhook-banner-dark.png">
+    <img src="assets/steelhook-banner.png" alt="SteelHook: a Rust backend framework without the lock-in. Write a service and get a REST API on axum, with any database driver and any middleware.">
+  </picture>
 </p>
-
-<p align="center"><strong>A backend framework for Rust, built from services and hooks</strong></p>
 
 <p align="center">
   <a href="https://github.com/bloomsynth/steelhook/actions/workflows/ci.yml"><img src="https://github.com/bloomsynth/steelhook/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
