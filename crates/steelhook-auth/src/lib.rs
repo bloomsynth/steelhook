@@ -1,4 +1,4 @@
-//! Authentication for Steelhook apps.
+//! Authentication for SteelHook apps.
 //!
 //! - [`Jwt`] issues and verifies HMAC-signed tokens (HS256, HS384 or HS512)
 //!   with a configurable audience, issuer, `typ` header and lifetime. Secrets

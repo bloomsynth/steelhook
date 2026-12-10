@@ -4,7 +4,7 @@ use std::fmt;
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
-/// The result type used across Steelhook.
+/// The result type used across SteelHook.
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 type Source = Box<dyn std::error::Error + Send + Sync + 'static>;
@@ -141,7 +141,7 @@ impl Error {
         self.0.status.is_server_error()
     }
 
-    /// The body Steelhook's default format sends:
+    /// The body SteelHook's default format sends:
     /// `{ "name", "message", "status", "data"?, "errors"? }`.
     pub fn to_json(&self) -> Value {
         let mut body = Map::new();

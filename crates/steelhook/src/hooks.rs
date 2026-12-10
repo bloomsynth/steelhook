@@ -1,7 +1,7 @@
 //! Hooks: code that runs around service methods.
 //!
 //! Hooks are registered on the app (for every service) and on each service.
-//! For each call Steelhook nests them like this, outermost first:
+//! For each call SteelHook nests them like this, outermost first:
 //!
 //! ```text
 //! app error hooks

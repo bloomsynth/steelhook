@@ -1,10 +1,10 @@
-# Steelhook
+# SteelHook
 
 An open-source Rust framework: services, hooks, custom methods, typed errors, URL list queries and a REST transport on axum. Licensed MIT OR Apache-2.0.
 
 ## Rules
 
-- **Standalone.** This repo knows nothing about any application built on it: no app names, domains, field names, fixtures or business logic from users of the framework. Defaults are neutral and configurable. Wire formats of other frameworks (error bodies, method headers, query quirks) belong in the app as a `rest::Format`. The README may say "inspired by Feathers.js patterns"; Steelhook is not a Feathers port.
+- **Standalone.** This repo knows nothing about any application built on it: no app names, domains, field names, fixtures or business logic from users of the framework. Defaults are neutral and configurable. Wire formats of other frameworks (error bodies, method headers, query quirks) belong in the app as a `rest::Format`. The README may say "inspired by Feathers.js patterns"; SteelHook is not a Feathers port.
 - **No private links** in code, docs, commits or PR descriptions.
 - **No database abstraction.** Services use native drivers (`mongodb`, later `sqlx`). Database crates only turn a validated `ListQuery` into a filter, own connections and transactions, and map errors. Don't add a generic adapter or ORM.
 - Client-facing guardrails stay in the framework: allow-listed query fields, page limits, typed coercion, server filters joined with `$and` so clients can't widen them, 5xx errors that hide their source.
