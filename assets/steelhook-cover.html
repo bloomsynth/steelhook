@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<!--
+  The source of steelhook-cover.png (1280x640), the repository's social preview and the website's
+  share image. Render it with a headless Chrome or Edge:
+
+    chrome --headless=new --hide-scrollbars --force-device-scale-factor=1 --window-size=1280,640
+      --virtual-time-budget=5000 --screenshot=steelhook-cover.png steelhook-cover.html
+
+  Slate steel with one ember: the mark, keywords and `.await` carry the orange, nothing else does.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SteelHook cover</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400&family=Poppins:wght@400;500&display=block" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    display: grid;
+    grid-template-columns: 1fr 576px;
+    align-items: center;
+    gap: 64px;
+    padding: 0 80px;
+    background: #0b1220;
+    color: #f1f5f9;
+    font-family: Poppins, sans-serif;
+  }
+  .logo { height: 48px; display: block; }
+  h1 { margin-top: 40px; font-size: 56px; line-height: 1.12; font-weight: 500; letter-spacing: -0.02em; }
+  p { margin-top: 24px; font-size: 22px; line-height: 1.5; color: #cbd5e1; }
+  .facts { margin-top: 32px; font: 16px/1.5 'JetBrains Mono', monospace; color: #94a3b8; }
+  figure {
+    border: 1px solid rgb(241 245 249 / 0.1);
+    border-radius: 16px;
+    background: #0f1729;
+    overflow: hidden;
+  }
+  figcaption {
+    padding: 16px 28px;
+    border-bottom: 1px solid rgb(241 245 249 / 0.1);
+    font: 15px/1 'JetBrains Mono', monospace;
+    color: #94a3b8;
+  }
+  pre { padding: 28px; font: 18px/1.6 'JetBrains Mono', monospace; color: #f1f5f9; }
+  .k { color: #fb923c; }
+  .t { color: #7dd3fc; }
+  .s { color: #86efac; }
+  .c { color: #94a3b8; }
+</style>
+</head>
+<body>
+  <main>
+    <img class="logo" src="steelhook-logo-dark.svg" alt="SteelHook">
+    <h1>Services and hooks for Rust backends</h1>
+    <p>Write a service, add hooks, and get a REST API with validated queries, typed errors and authentication.</p>
+    <div class="facts">axum · MongoDB · MIT / Apache-2.0</div>
+  </main>
+  <figure>
+    <figcaption>main.rs</figcaption>
+<pre><span class="k">let</span> app = <span class="t">App</span>::builder()
+    .service_with(<span class="s">"todos"</span>, todos, |s| {
+        s.hooks(<span class="t">Hooks</span>::new().before_on(
+            [<span class="s">"create"</span>, <span class="s">"patch"</span>, <span class="s">"remove"</span>],
+            auth.hook(&amp;[<span class="s">"jwt"</span>]),
+        ))
+    })
+    .build();
+
+<span class="c">// GET /todos?done=false&amp;$sort[title]=1</span>
+<span class="c">// POST /todos   PATCH /todos/:id   ...</span>
+axum::serve(listener, app.router()).<span class="k">await</span>?;</pre>
+  </figure>
+</body>
+</html>
