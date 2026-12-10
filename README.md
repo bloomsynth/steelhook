@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/steelhook-banner-dark.png">
-    <img src="assets/steelhook-banner.png" alt="SteelHook: a Rust backend framework without the lock-in. Done for you: routes and status codes; filtering, sorting, paging; errors and auth. Up to you: your database and queries, endpoints and custom methods, axum middleware, response format.">
+    <img src="assets/steelhook-banner.png" alt="SteelHook: a Rust backend framework without the lock-in. Write a service and get a REST API on axum, with any database driver and any middleware.">
   </picture>
 </p>
 

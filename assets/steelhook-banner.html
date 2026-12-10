@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <!--
   The source of the README banner: steelhook-banner.png (light) and steelhook-banner-dark.png (dark),
-  1280x400 drawn at 2x. The README picks one with <picture> and the reader's GitHub theme. The two lists
-  follow "What you get" in the README: change them together.
+  1280x400 drawn at 2x. The README picks one with <picture> and the reader's GitHub theme. Keep its words
+  in step with the README's alt text for it.
 
   Render each theme with a headless Chrome or Edge, from this folder. The window is larger than the
   banner because headless Chrome's viewport is smaller than its window; crop the top-left 2560x800 after:
@@ -27,7 +27,7 @@
 
   .banner {
     width: 1280px; height: 400px;
-    display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 48px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
     padding: 0 64px;
     background: var(--bg);
     border: 1px solid var(--line);
@@ -38,40 +38,16 @@
   .logo { height: 56px; display: block; }
   .logo-dark, .dark .logo-light { display: none; }
   .dark .logo-dark { display: block; }
-  h1 { margin-top: 28px; font-size: 38px; line-height: 1.25; font-weight: 500; letter-spacing: -0.02em; white-space: nowrap; }
-
-  .lists { display: grid; grid-template-columns: auto auto; gap: 40px; padding: 8px 0 8px 40px; border-left: 1px solid var(--line); }
-  h2 { font-size: 16px; line-height: 1; font-weight: 500; color: var(--ember); margin-bottom: 20px; }
-  ul { list-style: none; display: grid; gap: 14px; }
-  li { font-size: 18px; line-height: 1.3; color: var(--muted); white-space: nowrap; }
+  h1 { margin-top: 36px; font-size: 46px; line-height: 1.15; font-weight: 500; letter-spacing: -0.02em; white-space: nowrap; }
+  p { margin-top: 20px; font-size: 22px; line-height: 1.4; font-weight: 400; color: var(--muted); white-space: nowrap; }
 </style>
 </head>
 <body>
   <div class="banner">
-    <div>
-      <img class="logo logo-light" src="steelhook-logo.svg" alt="SteelHook">
-      <img class="logo logo-dark" src="steelhook-logo-dark.svg" alt="SteelHook">
-      <h1>A Rust backend framework<br>without the lock-in</h1>
-    </div>
-    <div class="lists">
-      <div>
-        <h2>Done for you</h2>
-        <ul>
-          <li>Routes and status codes</li>
-          <li>Filtering, sorting, paging</li>
-          <li>Errors and auth</li>
-        </ul>
-      </div>
-      <div>
-        <h2>Up to you</h2>
-        <ul>
-          <li>Your database and queries</li>
-          <li>Endpoints and custom methods</li>
-          <li>axum middleware</li>
-          <li>Response format</li>
-        </ul>
-      </div>
-    </div>
+    <img class="logo logo-light" src="steelhook-logo.svg" alt="SteelHook">
+    <img class="logo logo-dark" src="steelhook-logo-dark.svg" alt="SteelHook">
+    <h1>A Rust backend framework without the lock-in</h1>
+    <p>Write a service and get a REST API on axum, with any database driver and any middleware.</p>
   </div>
   <script>if (location.hash === '#dark') document.body.classList.add('dark');</script>
 </body>
