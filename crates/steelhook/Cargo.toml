@@ -1,6 +1,6 @@
 [package]
 name = "steelhook"
-description = "Services, hooks and a REST transport for axum"
+description = "A backend framework built from services and hooks, with a REST transport on axum"
 keywords = ["axum", "web", "framework", "hooks", "rest"]
 categories = ["web-programming::http-server"]
 readme = "../../README.md"
@@ -8,6 +8,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 
 [features]
 default = ["rest"]
