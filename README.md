@@ -31,9 +31,14 @@ ones you add. Everything that cuts across services, such as authentication,
 permissions, validation, transactions and logging, is a **hook** that runs
 before, after or around those methods.
 
-From that you get a REST API on [axum](https://github.com/tokio-rs/axum) with
-validated queries, typed errors and authentication, and you keep your own
-database driver. The service and hook patterns are inspired by Feathers.js.
+Write a service and you have a REST API on
+[axum](https://github.com/tokio-rs/axum). SteelHook maps the routes, reads
+filters, sorting and paging from the URL, and answers with the right status
+code when a call fails. Protecting a method takes one hook, with JWTs, API
+keys or tokens from an OAuth provider. Your database stays yours: services
+use the driver you already know, with no ORM in between.
+
+The service and hook patterns are inspired by Feathers.js.
 
 ## Quick start
 
