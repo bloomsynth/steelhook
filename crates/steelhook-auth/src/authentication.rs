@@ -439,9 +439,10 @@ impl Hook for AuthenticateHook {
 ///
 /// `create` with `{"strategy": ..., ...}` logs in: a JWT login answers with
 /// the same token, other strategies get a new one for their entity. `remove`
-/// logs out the `accessToken` of an [`Authenticate`] request when the params
-/// carry one (only server code inserts it), and otherwise the token in the
-/// `Authorization` header; the id in the path is ignored. It refuses a revoked token and revokes the token when the
+/// logs out (`DELETE /<path>`, or `DELETE /<path>/<id>` with the id ignored)
+/// the `accessToken` of an [`Authenticate`] request when the params carry one
+/// (only server code inserts it), and otherwise the token in the
+/// `Authorization` header. It refuses a revoked token and revokes the token when the
 /// [`Authentication`] has a [`Revocation`]. Both answer through
 /// [`AuthFormat::response`].
 ///
@@ -486,6 +487,10 @@ impl Service for AuthenticationService {
     }
 
     async fn remove(&self, _id: String, params: &Params) -> Result<Value> {
+        self.remove_without_id(params).await
+    }
+
+    async fn remove_without_id(&self, params: &Params) -> Result<Value> {
         let token = match params.get::<Authenticate>() {
             Some(Authenticate(request)) => request.get("accessToken").and_then(Value::as_str),
             None => self.auth.bearer_token(params),

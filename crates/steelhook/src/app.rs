@@ -388,6 +388,12 @@ impl ServiceRef {
         self.call(Method::Remove, Some(id.to_string()), None, params).await
     }
 
+    /// `remove` without an id; see
+    /// [`Service::remove_without_id`](crate::Service::remove_without_id).
+    pub async fn remove_without_id(&self, params: Params) -> Result<Value> {
+        self.call(Method::Remove, None, None, params).await
+    }
+
     /// Calls a custom method.
     pub async fn method(&self, name: &str, data: impl Serialize, params: Params) -> Result<Value> {
         self.call(Method::custom(name.to_owned()), None, Some(json(data)?), params).await

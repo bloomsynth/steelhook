@@ -114,7 +114,7 @@ A hook gets the `HookContext` of the call:
 | | |
 |---|---|
 | `ctx.app()`, `ctx.path()`, `ctx.method()` | The app, the service path and the method. Fixed for the call. |
-| `ctx.id` | The id, for `get`, `patch` and `remove` |
+| `ctx.id` | The id, for `get`, `patch` and `remove`; `None` for a `remove` without an id |
 | `ctx.data` | The request body as JSON, for `create`, `patch` and custom methods. `ctx.data_as::<T>()` deserializes it. |
 | `ctx.params` | The query, headers, the caller's scope and typed values added by hooks |
 | `ctx.result` | The result as JSON, once the method ran. `ctx.result_as::<T>()` and `ctx.set_result(&value)` read and write it typed. |

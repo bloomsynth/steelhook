@@ -7,6 +7,7 @@
 //! | `POST /<path>`             | `create`                   |
 //! | `POST /<path>/<name>`      | custom method `name`       |
 //! | `PATCH /<path>/<id>`       | `patch`                    |
+//! | `DELETE /<path>`           | `remove` without an id     |
 //! | `DELETE /<path>/<id>`      | `remove`                   |
 //!
 //! A [`Format`] decides how queries are read and how results and errors are
@@ -228,11 +229,13 @@ impl Rest {
 fn collection_routes(rest: &Arc<Rest>, path: &str) -> MethodRouter {
     let (find, find_path) = (rest.clone(), path.to_owned());
     let (post_rest, post_path) = (rest.clone(), path.to_owned());
+    let (remove, remove_path) = (rest.clone(), path.to_owned());
     get(move |req: Request| async move { find.handle(find_path, Method::Find, None, req).await })
         .post(move |req: Request| async move {
             let method = post_rest.custom_method_from_header(&req).unwrap_or(Method::Create);
             post_rest.handle(post_path, method, None, req).await
         })
+        .delete(move |req: Request| async move { remove.handle(remove_path, Method::Remove, None, req).await })
         .fallback(rest.method_not_allowed())
 }
 

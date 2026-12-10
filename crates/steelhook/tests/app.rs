@@ -880,8 +880,7 @@ async fn unsupported_http_methods_answer_through_the_format() {
     let client = TestClient::new(Rest::new(app).format(HeaderFormat(HeaderName::from_static("x-call"))).router());
     for (res, allow) in [
         (client.request(http::Method::PUT, "/todos/1").json(&json!({})).send().await, "GET,HEAD,PATCH,DELETE,POST"),
-        (client.delete("/todos").send().await, "GET,HEAD,POST"),
-        (client.patch("/todos").json(&json!({})).send().await, "GET,HEAD,POST"),
+        (client.patch("/todos").json(&json!({})).send().await, "GET,HEAD,POST,DELETE"),
     ] {
         assert_eq!(res.status, StatusCode::METHOD_NOT_ALLOWED);
         assert!(res.body["error"].as_str().unwrap().contains("is not supported"), "{:?}", res.body);
@@ -908,6 +907,95 @@ async fn unknown_paths_through_the_format_are_opt_in() {
     assert_eq!(res.body["name"], "NotFound");
     assert_eq!(client.get("/todos").send().await.status, StatusCode::OK, "service routes are unaffected");
     assert_eq!(client.delete("/todos").send().await.status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+/// Sessions: `remove` ends one by id, `remove_without_id` the caller's own.
+#[derive(Default)]
+struct Sessions {
+    open: Mutex<Vec<String>>,
+}
+
+impl Service for Sessions {
+    type Id = String;
+    type Item = Value;
+    type Create = Value;
+    type Patch = Value;
+
+    async fn remove(&self, id: String, _params: &Params) -> Result<Value> {
+        let mut open = self.open.lock().unwrap();
+        let index = open.iter().position(|s| *s == id).ok_or_else(|| Error::not_found("No such session"))?;
+        Ok(json!({ "ended": open.remove(index) }))
+    }
+
+    async fn remove_without_id(&self, params: &Params) -> Result<Value> {
+        let caller = params.header("x-caller").ok_or_else(|| Error::not_authenticated("Who is this?"))?.to_owned();
+        let mut open = self.open.lock().unwrap();
+        open.retain(|s| *s != caller);
+        Ok(json!({ "ended": caller }))
+    }
+}
+
+#[tokio::test]
+async fn remove_without_id_is_opt_in() {
+    let seen = Log::default();
+    let record_id = {
+        let seen = seen.clone();
+        hook_fn(move |ctx| {
+            let seen = seen.clone();
+            Box::pin(async move {
+                seen.push(format!("{}:{:?}", ctx.method(), ctx.id));
+                Ok(())
+            })
+        })
+    };
+    let sessions = Sessions { open: Mutex::new(vec!["ada".into(), "grace".into(), "alan".into()]) };
+    let app = App::builder()
+        .hooks(Hooks::new().before(record_id))
+        .service("sessions", sessions)
+        .service("todos", Todos::default())
+        .build();
+    let client = TestClient::new(app.router());
+
+    let res = client.delete("/sessions").header("x-caller", "ada").send().await;
+    assert_eq!((res.status, res.body), (StatusCode::OK, json!({ "ended": "ada" })));
+    let res = client.delete("/sessions/grace").send().await;
+    assert_eq!((res.status, res.body), (StatusCode::OK, json!({ "ended": "grace" })), "with an id, `remove` runs");
+    assert_eq!(client.delete("/sessions").send().await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(seen.take(), ["remove:None", "remove:Some(\"grace\")", "remove:None"], "hooks see the missing id");
+
+    let res = client.delete("/todos").send().await;
+    assert_eq!(res.status, StatusCode::METHOD_NOT_ALLOWED, "a service without it refuses: {:?}", res.body);
+    assert_eq!(res.body["message"], "This service has no `remove` without an id");
+    assert_eq!(seen.take(), ["remove:None"], "hooks still run first, as for any method a service lacks");
+
+    let mut params = Params::internal();
+    params.headers.insert("x-caller", "alan".parse().unwrap());
+    assert_eq!(app.service("sessions").remove_without_id(params.clone()).await.unwrap(), json!({ "ended": "alan" }));
+    let typed = app.typed::<Sessions>("sessions").unwrap();
+    assert_eq!(typed.remove_without_id(params).await.unwrap(), json!({ "ended": "alan" }));
+    let error = app.service("todos").remove_without_id(Params::internal()).await.unwrap_err();
+    assert_eq!(error.status(), StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn endpoints_register_remove_without_id_separately() {
+    let app = App::builder()
+        .endpoint("by-id", (), |e| e.remove(|_: Arc<()>, id: u32, _params| async move { Ok(id) }))
+        .endpoint("drafts", Mutex::new(vec!["a", "b"]), |e| {
+            e.remove_without_id(|drafts: Arc<Mutex<Vec<&'static str>>>, _params| async move {
+                Ok(std::mem::take(&mut *drafts.lock().unwrap()))
+            })
+        })
+        .build();
+    let client = TestClient::new(app.router());
+
+    assert_eq!(client.delete("/by-id/7").send().await.body, json!(7));
+    let res = client.delete("/by-id").send().await;
+    assert_eq!(res.status, StatusCode::METHOD_NOT_ALLOWED, "`remove` by id doesn't answer without one");
+
+    let res = client.delete("/drafts").send().await;
+    assert_eq!((res.status, res.body), (StatusCode::OK, json!(["a", "b"])));
+    assert_eq!(client.delete("/drafts/1").send().await.status, StatusCode::METHOD_NOT_ALLOWED);
 }
 
 fn only_done() -> Filter {

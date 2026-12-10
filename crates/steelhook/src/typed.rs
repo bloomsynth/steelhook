@@ -140,6 +140,14 @@ impl<S: Service> TypedService<S> {
         self.decode(Method::Remove, value)
     }
 
+    pub async fn remove_without_id(&self, params: Params) -> Result<S::Item>
+    where
+        S::Item: DeserializeOwned,
+    {
+        let value = self.inner.call(Method::Remove, None, None, params).await?;
+        self.decode(Method::Remove, value)
+    }
+
     fn decode<T: DeserializeOwned>(&self, method: Method, value: Value) -> Result<T> {
         serde_json::from_value(value).map_err(|e| {
             Error::internal(format!(

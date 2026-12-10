@@ -30,7 +30,9 @@ impl Method {
         }
     }
 
-    /// Whether the method works on one record named by an id.
+    /// Whether the method works on one record named by an id. `remove` may
+    /// also be called without one (see
+    /// [`Service::remove_without_id`](crate::Service::remove_without_id)).
     pub fn takes_id(&self) -> bool {
         matches!(self, Method::Get | Method::Patch | Method::Remove)
     }
