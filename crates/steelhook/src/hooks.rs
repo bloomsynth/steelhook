@@ -1,6 +1,6 @@
 //! Hooks: code that runs around service methods.
 //!
-//! For each call Steelhook runs, in order:
+//! For each call SteelHook runs, in order:
 //!
 //! 1. `around` hooks, app hooks first. Each decides when to call [`Next::run`].
 //! 2. `before` hooks, app hooks first. One that sets `ctx.result` skips the

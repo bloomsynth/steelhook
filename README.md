@@ -1,12 +1,12 @@
-# Steelhook
+# SteelHook
 
 Services, hooks and a REST transport for [axum](https://github.com/tokio-rs/axum).
 
-Steelhook is inspired by the service and hook patterns of Feathers.js: an app
+SteelHook is inspired by the service and hook patterns of Feathers.js: an app
 is a set of services, each with up to five standard methods (`find`, `get`,
 `create`, `patch`, `remove`) and any number of custom methods, and hooks run
 before, after and around them. It doesn't hide your database: services use the
-native driver, and Steelhook only checks what clients may ask for.
+native driver, and SteelHook only checks what clients may ask for.
 
 Status: early (0.x).
 

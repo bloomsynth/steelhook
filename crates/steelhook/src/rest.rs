@@ -56,7 +56,7 @@ pub trait Format: Send + Sync + 'static {
     }
 }
 
-/// Steelhook's own format.
+/// SteelHook's own format.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DefaultFormat;
 

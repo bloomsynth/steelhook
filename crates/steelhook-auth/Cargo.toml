@@ -1,6 +1,6 @@
 [package]
 name = "steelhook-auth"
-description = "Authentication for Steelhook: JWT, API keys, OAuth strategies and an authenticate hook"
+description = "Authentication for SteelHook: JWT, API keys, OAuth strategies and an authenticate hook"
 keywords = ["steelhook", "jwt", "authentication", "axum"]
 categories = ["web-programming::http-server", "authentication"]
 version.workspace = true
