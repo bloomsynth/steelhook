@@ -103,8 +103,9 @@ The four associated types say what goes in and out:
 
 - `Id` is the type of an id. It is parsed from the path with `FromStr`, and an
   id that doesn't parse is a `400`.
-- `Create` and `Patch` are the request bodies. They are deserialized before the
-  method runs, and a body that doesn't fit is a `400`.
+- `Create` and `Patch` are the request bodies. They are deserialized after the
+  before [hooks](hooks.md), just before the method runs, and a body that
+  doesn't fit is a `400`. Before hooks see the body as raw JSON.
 - `Item` is what the methods return.
 
 Use `serde_json::Value` for a type the service doesn't need.
@@ -229,6 +230,11 @@ A method name is made of ASCII letters, digits, `_` and `-`, and can't be one
 of the five standard names. Hooks select custom methods by name like any other
 method.
 
+Over REST a custom method is `POST /<path>/<name>`, with no id in the path. A
+method that works on one record takes the id in its body, such as
+`{"id": "1", "by": 2}`. `POST /counter/1` is a call of a custom method named
+`1`, which the service doesn't have, so it is a `405`.
+
 ## Endpoints
 
 A service's `find` always returns a `Page`. When a path needs another shape,
@@ -309,9 +315,12 @@ async fn main() {
 
 `Params::internal()` marks the call as coming from the server, which hooks
 such as authentication trust. Inside a service or a hook, `params.app()` is
-the app that is running the call, so one service can call another. Passing the
-call's own params on, instead of `Params::internal()`, keeps the caller's
-identity and [scope](queries.md#scopes) for the nested call.
+the app that is running the call, so one service can call another. The app
+sets it, so it is `None` when code such as a unit test calls a method on the
+service value directly (`Echo.create(data, &params)`) instead of through
+`app.service(...)`. Passing the call's own params on, instead of
+`Params::internal()`, keeps the caller's identity and
+[scope](queries.md#scopes) for the nested call.
 
 ### Typed calls
 

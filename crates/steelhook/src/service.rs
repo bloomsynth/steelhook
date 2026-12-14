@@ -48,9 +48,11 @@ impl<T> Page<T> {
 /// answers the second only when it implements it, so a `DELETE` with a missing
 /// id never reaches a method written for one record.
 ///
-/// `Create` and `Patch` are the request bodies, deserialized before the method
-/// runs (a body that doesn't fit is a `400 Bad Request`). `Item` is what the
-/// methods return. Use `serde_json::Value` for a type a service doesn't need.
+/// `Create` and `Patch` are the request bodies, deserialized after the before
+/// hooks, just before the method runs (a body that doesn't fit is a
+/// `400 Bad Request`). Before hooks see the body as raw JSON, and their errors
+/// come first. `Item` is what the methods return. Use `serde_json::Value` for a
+/// type a service doesn't need.
 ///
 /// Hooks may restrict a call with [`Params::restrict`]. `find` gets that
 /// scope through [`Params::list_query`], but `get`, `patch` and `remove` don't

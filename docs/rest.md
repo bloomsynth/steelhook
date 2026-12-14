@@ -144,6 +144,11 @@ async fn main() {
 }
 ```
 
+`json_response` always sets `Content-Type: application/json`. A format that
+answers with another type, such as `application/problem+json` for errors,
+builds its own `Response`, for example
+`(status, [(CONTENT_TYPE, "application/problem+json")], bytes).into_response()`.
+
 A format can also:
 
 - read the query string its own way, in `parse_query`;
