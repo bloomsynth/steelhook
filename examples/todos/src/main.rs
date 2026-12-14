@@ -3,7 +3,7 @@
 //! ```sh
 //! cargo run -p todos-example
 //! curl -X POST localhost:3030/todos -H 'x-api-key: demo-key' -H 'content-type: application/json' -d '{"title":"Buy milk"}'
-//! curl 'localhost:3030/todos?done=false&$sort[id]=-1&$limit=5'
+//! curl -g 'localhost:3030/todos?done=false&$sort[id]=-1&$limit=5'
 //! curl -X POST localhost:3030/todos/clear_done -H 'x-api-key: demo-key'
 //! ```
 
