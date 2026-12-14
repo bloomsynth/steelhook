@@ -1,40 +1,47 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/steelhook-banner-dark.png">
-    <img src="assets/steelhook-banner.png" alt="SteelHook: a Rust backend framework without the lock-in. Write a service and get a REST API on axum, with any database driver and any middleware.">
-  </picture>
+  <a href="https://bloomsynth.com/steelhook/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/steelhook-banner-dark.png">
+      <img src="assets/steelhook-banner.png" alt="SteelHook: a Rust backend framework without the lock-in. REST APIs on axum with auth, safe queries and typed errors. Any database driver, any middleware.">
+    </picture>
+  </a>
 </p>
 
 <p align="center">
   <a href="https://github.com/bloomsynth/steelhook/actions/workflows/ci.yml"><img src="https://github.com/bloomsynth/steelhook/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-475569" alt="License: MIT OR Apache-2.0"></a>
-  <a href="#status"><img src="https://img.shields.io/badge/rust-1.88%2B-475569" alt="Rust 1.88 or later"></a>
+  <a href="#minimum-supported-rust-version"><img src="https://img.shields.io/badge/rust-1.88%2B-475569" alt="Rust 1.88 or later"></a>
+  <a href="#safety"><img src="https://img.shields.io/badge/unsafe-forbidden-475569" alt="No unsafe code"></a>
 </p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/README.md">Guides</a> ·
-  <a href="examples/todos">Example</a> ·
+  <a href="#examples">Examples</a> ·
+  <a href="https://bloomsynth.com/steelhook/blog/">Blog</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
   <a href="https://bloomsynth.com/steelhook/">Website</a>
 </p>
 
 ---
 
-SteelHook gives a Rust backend one shape. Every resource is a **service** with
-the same few methods: `find`, `get`, `create`, `patch`, `remove` and any custom
-ones you add. Everything that cuts across services, such as authentication,
-permissions, validation, transactions and logging, is a **hook** that runs
-before, after or around those methods.
+## About SteelHook
 
-Write a service and you have a REST API on
-[axum](https://github.com/tokio-rs/axum). SteelHook maps the routes, reads
-filters, sorting and paging from the URL, and answers with the right status
-code when a call fails. Protecting a method takes one hook, with JWTs, API
-keys or tokens from an OAuth provider. Your database stays yours: services
-use the driver you already know, with no ORM in between.
+SteelHook is a backend framework for Rust, built on
+[axum](https://github.com/tokio-rs/axum). It covers what a REST API needs and
+plain axum leaves to you: routes for each resource, filtering, sorting and
+paging from the URL on the fields you allow, typed errors that answer with the
+right status code, authentication with JWTs, API keys or tokens from an OAuth
+provider, MongoDB support with transactions and pagination, and a test client
+that needs no network.
 
-The service and hook patterns are inspired by Feathers.js.
+Everything else stays yours. `app.router()` is an `axum::Router`, tower
+middleware works as before, and your database is used through the driver you
+already know, with no ORM in between.
+
+Resources are written as services with a standard set of methods, and rules
+that apply to many of them, such as permission checks or transactions, run as
+hooks around those methods. These two patterns are inspired by Feathers.js.
 
 ## Quick start
 
@@ -146,40 +153,76 @@ clients filter on `text`, and the service has no `remove`.
 [Getting started](docs/getting-started.md) builds this up step by step and
 adds filters, a custom method, authentication and a test.
 
-## What you get
+## Features
 
-- **Services instead of handlers.** Implement `Service` for a resource and
-  mount it at a path. Methods you leave out answer `405`. When a path needs
-  another shape, an endpoint does the same from closures.
-- **Hooks.** `before`, `after`, `around` and `error` hooks, for the whole app
-  or one service, for every method, some, or all but some. Method names are
-  checked when the app is built, so a typo can't leave a method unguarded.
-- **Queries that are safe by default.** Clients filter, sort, page and select
-  with URL queries such as `?done=false&$sort[createdAt]=-1&$limit=20`, but
-  only on the fields a service allows. Values are converted to the field's
-  type, page sizes are capped, and anything else is a `400`.
-- **Scopes a client can't widen.** A hook restricts a call, for example to the
-  caller's own records, and the restriction is ANDed with whatever the client
-  asks for.
-- **Typed errors.** `Error::not_found("No such note")` is a `404` with a
-  stable name and a JSON body. Server errors keep their cause for the logs and
-  never show it to clients.
-- **Authentication.** `steelhook-auth` has JWTs with key rotation, named API
-  keys, OAuth token exchange, a login and logout service and optional
-  revocation. Guarding a service is one hook:
+- **[Queries](docs/queries.md) that are safe by default.** Clients filter,
+  sort, page and select with URL queries such as
+  `?done=false&$sort[createdAt]=-1&$limit=20`, but only on the fields a
+  service allows. Values are converted to the field's type, page sizes are
+  capped, and anything else is a `400`.
+- **[Scopes](docs/queries.md#scopes) a client can't widen.** A hook restricts
+  a call, for example to the caller's own records, and the restriction is
+  ANDed with whatever the client asks for.
+- **[Typed errors](docs/errors.md).** `Error::not_found("No such note")` is a
+  `404` with a stable name and a JSON body. Server errors keep their cause for
+  the logs and never show it to clients.
+- **[Authentication](docs/authentication.md).** `steelhook-auth` has JWTs with
+  key rotation, named API keys, OAuth token exchange, a login and logout
+  service and optional revocation. Guarding a service is one hook:
   `before_on(["create", "patch", "remove"], auth.hook(&["jwt"]))`.
-- **Your database, your driver.** There is no ORM and no generic adapter.
-  `steelhook-mongodb` turns a validated query into a filter for the official
-  driver and adds pagination, transactions that last one call and error
-  mapping. A SQL counterpart is planned.
-- **Built on axum.** `app.router()` is an `axum::Router`: serve it, add tower
-  middleware, or merge it into a router you already have.
-- **Your wire format.** How queries are read and how results and errors look
-  can be replaced, for REST and for authentication.
-- **Tests without a network.** Call services directly, or send requests
-  through the in-process `TestClient`.
+- **[Your database, your driver](docs/mongodb.md).** There is no ORM and no
+  generic adapter. `steelhook-mongodb` turns a validated query into a filter
+  for the official driver and adds pagination, transactions that last one
+  call and error mapping. A SQL counterpart is planned.
+- **[Tests without a network](docs/testing.md).** Call services directly, or
+  send requests through the in-process `TestClient`.
+- **[Built on axum](docs/rest.md#inside-a-larger-router).** `app.router()` is
+  an `axum::Router`: serve it, add tower middleware, or merge it into a router
+  you already have.
+- **[Services](docs/services.md).** Implement `Service` for a resource and
+  mount it at a path. Methods you leave out answer `405`. When a path needs
+  another shape, an [endpoint](docs/services.md#endpoints) does the same from
+  closures.
+- **[Hooks](docs/hooks.md).** `before`, `after`, `around` and `error` hooks,
+  for the whole app or one service, for every method, some, or all but some.
+  Method names are checked when the app is built, so a typo can't leave a
+  method unguarded.
+- **[Your wire format](docs/rest.md#changing-the-format).** How queries are
+  read and how results and errors look can be replaced, for REST and for
+  authentication.
 
-## Guides
+## Philosophy
+
+axum gives a Rust backend routing, extractors and the tower ecosystem, and
+leaves the shape of the application to you. That is fine for five routes. By
+fifty, a project has grown its own answers to the same questions: where
+permission checks go, how a list endpoint reads its filters, what an error
+looks like, how a transaction wraps a request. The answers differ from one
+project to the next, and often from one handler to the next.
+
+SteelHook settles those questions and leaves the rest alone:
+
+- **Guardrails belong to the framework.** Which fields a client may query,
+  how large a page may be and what a client sees of a server error are
+  decided once, on the server, with safe defaults. A restriction the server
+  puts on a call can't be widened by the client.
+- **Every resource behaves the same.** Routes, status codes, error bodies and
+  paging are the same for each resource, so a new one is written, read and
+  tested like the last.
+- **Rules are written once.** A permission check, a validation or a
+  transaction is attached where the app is built, and it runs for a call from
+  your own code the same as for one that came in over REST.
+- **Nothing is taken away.** There is no ORM, no generic database adapter and
+  no runtime of its own. The database driver, the `axum::Router`, the tower
+  middleware and the wire format stay yours, and services can be called with
+  no HTTP at all.
+
+## Learning SteelHook
+
+Start with the [quick start](#quick-start) above, then
+[Getting started](docs/getting-started.md), which builds a notes app step by
+step. The code in the guides is compiled and run with the test suite, so it
+matches the version of SteelHook it sits next to.
 
 | Guide | What it covers |
 |---|---|
@@ -193,6 +236,30 @@ adds filters, a custom method, authentication and a test.
 | [MongoDB](docs/mongodb.md) | Filters, pagination, transactions and error mapping |
 | [Testing](docs/testing.md) | Testing services and REST routes |
 
+The [SteelHook blog](https://bloomsynth.com/steelhook/blog/) has longer
+walkthroughs with code that was compiled and run: a CRUD API, JWT
+authentication, error handling and more.
+
+For the API reference, build the docs from a checkout:
+
+```sh
+cargo doc --workspace --no-deps --open
+```
+
+### Examples
+
+Two complete apps are in the repository:
+
+- [`examples/todos`](examples/todos): a todo list with filters, sorting, a
+  custom method and API-key authentication for writes.
+- [`examples/notes`](examples/notes): the app the getting started guide
+  builds, with search and paging, a custom method, API keys and a test.
+
+```sh
+cargo run -p todos-example
+cargo run -p notes-example
+```
+
 ## Crates
 
 | Crate | What it has |
@@ -201,28 +268,62 @@ adds filters, a custom method, authentication and a test.
 | [`steelhook-auth`](crates/steelhook-auth) | HMAC JWTs with key rotation, JWT, named API-key and OAuth strategies, an `authenticate` hook, a login and logout service, a replaceable header and response format and optional token revocation |
 | [`steelhook-mongodb`](crates/steelhook-mongodb) | Helpers around the official `mongodb` driver: list query to BSON filter and options, a scope filter for id lookups, paginated finds with optional totals, transactions that last one call, error mapping (`409` for duplicate keys and write conflicts), plain JSON for ObjectIds, dates and decimals |
 
-## Example
-
-[`examples/todos`](examples/todos) is a complete app: a todo list with
-filters, sorting, a custom method and API-key authentication for writes.
+Start with `steelhook` and add the others when you need them. Each is added
+from Git in the same way:
 
 ```sh
-cargo run -p todos-example
+cargo add steelhook-auth --git https://github.com/bloomsynth/steelhook
+cargo add steelhook-mongodb --git https://github.com/bloomsynth/steelhook
 ```
+
+## Safety
+
+SteelHook has no `unsafe` code. The workspace sets `unsafe_code = "forbid"`,
+so a change that adds any does not compile.
+
+## Minimum supported Rust version
+
+SteelHook builds on Rust 1.88 and later. CI checks that version on every pull
+request.
 
 ## Status
 
-SteelHook is early (0.x): the API can still change between versions. The
-minimum Rust version is 1.88. [`ROADMAP.md`](ROADMAP.md) lists what is planned
-and what is under consideration.
+SteelHook is early (0.x), at version 0.1.0. The API can still change between
+versions, and the crates are not on crates.io yet.
+[`CHANGELOG.md`](CHANGELOG.md) records what changes, and
+[`ROADMAP.md`](ROADMAP.md) lists what is planned (`steelhook-sql`, for
+PostgreSQL and SQLite) and what is under consideration.
+
+## Getting help
+
+- The [guides](docs/README.md) answer most questions about how a part works.
+- For a question the guides don't answer, or for a bug,
+  [open an issue](https://github.com/bloomsynth/steelhook/issues/new/choose).
+  For a bug, the smallest piece of code that shows it helps most.
 
 ## Contributing
 
-Bug reports, questions and pull requests are welcome.
+Bug reports, documentation fixes and pull requests are welcome.
 [`CONTRIBUTING.md`](CONTRIBUTING.md) explains how to build and test the
-workspace, and [`SECURITY.md`](SECURITY.md) how to report a vulnerability.
+workspace and what SteelHook holds to. For a new feature or a change in
+behaviour, open an issue first so the direction is agreed before the work is
+done.
+
+## Code of Conduct
+
+Everyone who takes part in this project is expected to follow the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Security vulnerabilities
+
+Please report a security problem privately, not in a public issue.
+[`SECURITY.md`](SECURITY.md) says how, and what is in scope.
 
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
 [MIT license](LICENSE-MIT) at your option.
+
+Unless you state otherwise, any contribution you submit for inclusion in
+SteelHook, as defined in the Apache-2.0 license, is licensed in the same way,
+without additional terms or conditions.
