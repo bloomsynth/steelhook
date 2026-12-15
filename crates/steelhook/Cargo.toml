@@ -1,6 +1,6 @@
 [package]
 name = "steelhook"
-description = "A backend framework: write a service, add hooks, get a REST API on axum"
+description = "A backend framework for REST APIs on axum: validated queries, typed errors, services and hooks"
 keywords = ["axum", "web", "framework", "hooks", "rest"]
 categories = ["web-programming::http-server"]
 readme = "../../README.md"
