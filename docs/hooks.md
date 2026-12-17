@@ -129,6 +129,72 @@ this way.
 `ctx.params.is_external()` tells a call that came in over a transport from
 one made by server code with `Params::internal()`.
 
+Before hooks run before the body is deserialized into the service's `Create`
+or `Patch` type or a custom method's input. They see the JSON as it came, which
+may not fit that type at all, and an error from a before hook wins over the
+`400` the body would get for not fitting.
+
+## Fields the server sets
+
+A hook that writes server-owned fields into the body, such as the owner or the
+tenant of a new record, must refuse a body that isn't a JSON object. Serde
+reads a struct from a JSON array as well, field by field in order, so a hook
+that only stamps objects lets `["text", "mallory"]` through with the client's
+own owner in it.
+
+```rust
+use serde::Deserialize;
+use serde_json::{Value, json};
+use steelhook::{App, Error, Hooks, Params, Result, Service, hook_fn};
+
+#[derive(Deserialize)]
+struct NewNote {
+    text: String,
+    owner: String,
+}
+
+struct Notes;
+
+impl Service for Notes {
+    type Id = String;
+    type Item = Value;
+    type Create = NewNote;
+    type Patch = Value;
+
+    async fn create(&self, data: NewNote, _params: &Params) -> Result<Value> {
+        Ok(json!({ "text": data.text, "owner": data.owner }))
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let set_owner = hook_fn(|ctx| {
+        Box::pin(async move {
+            // Anything but an object is refused, not passed on unstamped.
+            let Some(Value::Object(data)) = ctx.data.as_mut() else {
+                return Err(Error::bad_request("The body must be a JSON object"));
+            };
+            data.insert("owner".into(), json!("ada")); // the caller, from your authentication
+            Ok(())
+        })
+    });
+
+    let app = App::builder()
+        .service_with("notes", Notes, |s| s.hooks(Hooks::new().before_on(["create"], set_owner)))
+        .build();
+    let notes = app.service("notes");
+
+    let note = notes.create(json!({ "text": "hi", "owner": "mallory" }), Params::internal()).await.unwrap();
+    assert_eq!(note["owner"], "ada");
+
+    let error = notes.create(json!(["hi", "mallory"]), Params::internal()).await.unwrap_err();
+    assert_eq!(error.status(), 400);
+}
+```
+
+The same goes for a `patch` hook, and for a hook that removes fields a client
+may not set.
+
 ## Order
 
 For each call the hooks nest like this, outermost first:

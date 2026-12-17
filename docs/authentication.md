@@ -9,6 +9,10 @@
 - `Authentication` holds the token settings and the strategies. It hands out
   hooks that guard services and a service for logging in and out.
 
+`Authentication::builder` takes a `Jwt` even in an app that only checks API
+keys, as there is no builder without one. Such an app configures a secret all
+the same and simply never issues a token.
+
 ```sh
 cargo add steelhook-auth --git https://github.com/bloomsynth/steelhook
 ```
@@ -197,8 +201,9 @@ let keys = ApiKeyStrategy::new().key("billing", "a-long-random-key").key("report
 let keys = ApiKeyStrategy::from_list("billing=a-long-random-key, reports=another-long-key").unwrap();
 ```
 
-Keys are kept only as SHA-256 hashes, compared in constant time against all
-of them, and never shown by `Debug`. The name of the key that matched is in
+Keys are configured as plain text, as above. The strategy keeps only their
+SHA-256 hashes in memory, compares a request's key in constant time against all
+of them, and never shows them in `Debug`. The name of the key that matched is in
 the params as `ApiKey`, for hooks and logs.
 
 ## OAuth

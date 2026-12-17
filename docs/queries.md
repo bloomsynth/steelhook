@@ -173,7 +173,7 @@ assert_eq!(all.len(), 2); // matches nothing: the client can't reach past the sc
 The scope is ANDed with the client's query and isn't checked against the spec:
 the server wrote it, and nothing in the client's query can remove or widen it.
 
-Two things to keep in mind:
+Three things to keep in mind:
 
 - Only `find` reads a list query. `get`, `patch`, `remove` and custom methods
   take an id or a body, so a service that supports scoping applies
@@ -185,3 +185,6 @@ Two things to keep in mind:
   while a nested call that is restricted too much fails visibly.
   `params.without_scope()` makes a copy for a nested call that is meant to see
   more than the caller.
+- A scope restricts what is read, not what is written. A hook that sets the
+  owner of a new record writes it into the body, and must refuse a body that
+  isn't a JSON object: see [Fields the server sets](hooks.md#fields-the-server-sets).
